@@ -73,6 +73,7 @@ export class AvailabilityQueryService {
          FROM reservations
          WHERE parking_space_id = $1
            AND status IN ('HOLD', 'CONFIRMED', 'ACTIVE')
+           AND (status <> 'HOLD' OR hold_expires_at IS NULL OR hold_expires_at > now())
            AND reserved_range && tstzrange($2, $3, '[)')
          ORDER BY start_at`,
         [spaceId, range.from.toISOString(), range.to.toISOString()],
@@ -97,6 +98,18 @@ export class AvailabilityQueryService {
       to: range.to.toISOString(),
       intervals: this.availability.calculateFreeIntervals(windows, reservations),
     };
+  }
+
+  async isIntervalAvailable(spaceId: string, start: Date, end: Date) {
+    const result = await this.getFreeIntervals(
+      spaceId,
+      start.toISOString(),
+      end.toISOString(),
+    );
+
+    return result.intervals.some(
+      (interval) => interval.start <= start && interval.end >= end,
+    );
   }
 
   private parseRange(from: string, to: string) {

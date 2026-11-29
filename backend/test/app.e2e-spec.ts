@@ -111,21 +111,122 @@ describe('AppController (e2e)', () => {
       .expect(403);
   });
 
+  it('creates idempotent holds, blocks overlaps, and restores time after cancellation', async () => {
+    const suffix = Date.now();
+    const host = await request(app.getHttpServer())
+      .post('/api/auth/register')
+      .send({
+        email: `phase3-test-host-${suffix}@example.com`,
+        password: 'host-password-123',
+        displayName: 'Phase 3 Host',
+        role: 'HOST',
+      })
+      .expect(201);
+    const driver = await request(app.getHttpServer())
+      .post('/api/auth/register')
+      .send({
+        email: `phase3-test-driver-${suffix}@example.com`,
+        password: 'driver-password-123',
+        displayName: 'Phase 3 Driver',
+      })
+      .expect(201);
+
+    const created = await request(app.getHttpServer())
+      .post('/api/spaces')
+      .set('Authorization', `Bearer ${host.body.accessToken}`)
+      .send({
+        name: 'Phase 3 Office Space',
+        spaceType: 'OFFICE',
+        addressLine1: '2 Test Street',
+        city: 'Berlin',
+        postalCode: '10115',
+        countryCode: 'DE',
+        timezone: 'Europe/Berlin',
+        latitude: 52.52,
+        longitude: 13.405,
+        hourlyRateMinor: 500,
+      })
+      .expect(201);
+    const spaceId = created.body.id;
+
+    await request(app.getHttpServer())
+      .post(`/api/spaces/${spaceId}/publish`)
+      .set('Authorization', `Bearer ${host.body.accessToken}`)
+      .expect(201);
+    await database!.query(
+      `INSERT INTO availability_windows (parking_space_id, weekday, start_local, end_local)
+       VALUES ($1, 2, '09:00', '17:00')`,
+      [spaceId],
+    );
+
+    const firstHold = await request(app.getHttpServer())
+      .post('/api/reservations/holds')
+      .set('Authorization', `Bearer ${driver.body.accessToken}`)
+      .set('Idempotency-Key', 'phase3-hold-1')
+      .send({
+        spaceId,
+        startAt: '2026-12-01T10:00:00+01:00',
+        endAt: '2026-12-01T10:20:00+01:00',
+      })
+      .expect(201);
+
+    expect(firstHold.body.status).toBe('HOLD');
+    expect(firstHold.body.priceMinor).toBe(167);
+
+    const retry = await request(app.getHttpServer())
+      .post('/api/reservations/holds')
+      .set('Authorization', `Bearer ${driver.body.accessToken}`)
+      .set('Idempotency-Key', 'phase3-hold-1')
+      .send({
+        spaceId,
+        startAt: '2026-12-01T10:00:00+01:00',
+        endAt: '2026-12-01T10:20:00+01:00',
+      })
+      .expect(201);
+    expect(retry.body.id).toBe(firstHold.body.id);
+
+    await request(app.getHttpServer())
+      .post('/api/reservations/holds')
+      .set('Authorization', `Bearer ${driver.body.accessToken}`)
+      .send({
+        spaceId,
+        startAt: '2026-12-01T10:10:00+01:00',
+        endAt: '2026-12-01T10:30:00+01:00',
+      })
+      .expect(409);
+
+    await request(app.getHttpServer())
+      .post(`/api/reservations/${firstHold.body.id}/cancel`)
+      .set('Authorization', `Bearer ${driver.body.accessToken}`)
+      .expect(201)
+      .expect(({ body }) => expect(body.status).toBe('CANCELLED'));
+
+    await request(app.getHttpServer())
+      .post('/api/reservations/holds')
+      .set('Authorization', `Bearer ${driver.body.accessToken}`)
+      .send({
+        spaceId,
+        startAt: '2026-12-01T10:10:00+01:00',
+        endAt: '2026-12-01T10:30:00+01:00',
+      })
+      .expect(201);
+  });
+
   afterEach(async () => {
     if (database) {
       await database.query(`
       DELETE FROM reservations
-      WHERE driver_id IN (SELECT id FROM users WHERE email LIKE 'phase2-test-%')
+      WHERE driver_id IN (SELECT id FROM users WHERE email LIKE 'phase%-test-%')
          OR parking_space_id IN (
            SELECT id FROM parking_spaces
-           WHERE owner_id IN (SELECT id FROM users WHERE email LIKE 'phase2-test-%')
+           WHERE owner_id IN (SELECT id FROM users WHERE email LIKE 'phase%-test-%')
          )
       `);
       await database.query(`
       DELETE FROM parking_spaces
-      WHERE owner_id IN (SELECT id FROM users WHERE email LIKE 'phase2-test-%')
+      WHERE owner_id IN (SELECT id FROM users WHERE email LIKE 'phase%-test-%')
       `);
-      await database.query("DELETE FROM users WHERE email LIKE 'phase2-test-%'");
+      await database.query("DELETE FROM users WHERE email LIKE 'phase%-test-%'");
     }
     await app.close();
   });
