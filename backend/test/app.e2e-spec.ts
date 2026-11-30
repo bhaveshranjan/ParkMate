@@ -186,6 +186,11 @@ describe('AppController (e2e)', () => {
     expect(retry.body.id).toBe(firstHold.body.id);
 
     await request(app.getHttpServer())
+      .post(`/api/reservations/${firstHold.body.id}/payment-intent`)
+      .set('Authorization', `Bearer ${driver.body.accessToken}`)
+      .expect(503);
+
+    await request(app.getHttpServer())
       .post('/api/reservations/holds')
       .set('Authorization', `Bearer ${driver.body.accessToken}`)
       .send({
