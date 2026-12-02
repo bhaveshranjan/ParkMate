@@ -6,6 +6,7 @@ import {
 import { DatabaseService } from '../../database/database.service.js';
 import { AuthenticatedUser, UserRole } from '../auth/auth.types.js';
 import { CreateSpaceDto } from './dto/create-space.dto.js';
+import { ListSpacesQueryDto } from './dto/list-spaces-query.dto.js';
 import { UpdateSpaceDto } from './dto/update-space.dto.js';
 import { ListingStatus, SpaceType } from './space.types.js';
 
@@ -76,6 +77,20 @@ export class SpacesService {
     }
 
     return this.toPublicSpace(space);
+  }
+
+  async listPublished(query: ListSpacesQueryDto) {
+    const result = await this.database.query<SpaceRow>(
+      `${this.spaceSelect}
+       WHERE status = 'PUBLISHED'
+         AND ($1::text IS NULL OR city ILIKE '%' || $1 || '%')
+         AND ($2::space_type IS NULL OR space_type = $2::space_type)
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [query.city?.trim() || null, query.spaceType ?? null],
+    );
+
+    return result.rows.map((space) => this.toPublicSpace(space));
   }
 
   async findOwned(owner: AuthenticatedUser) {

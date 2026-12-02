@@ -1,69 +1,210 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+'use client';
+
+import {
+  Elements,
+  PaymentElement,
+  useElements,
+  useStripe,
+} from '@stripe/react-stripe-js';
+import { loadStripe } from '@stripe/stripe-js';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../lib/api';
+import styles from './page.module.css';
+
+type Role = 'DRIVER' | 'HOST';
+type SpaceType = 'APARTMENT' | 'OFFICE' | 'DRIVEWAY' | 'GARAGE' | 'OTHER';
+
+type User = { id: string; email: string; displayName: string; role: Role | 'ADMIN' };
+type Space = {
+  id: string;
+  name: string;
+  description: string | null;
+  spaceType: SpaceType;
+  status: string;
+  addressLine1: string;
+  city: string;
+  postalCode: string;
+  countryCode: string;
+  timezone: string;
+  latitude: number;
+  longitude: number;
+  hourlyRateMinor: number;
+};
+type Availability = { intervals: { start: string; end: string }[] };
+type Reservation = { id: string; priceMinor: number; currencyCode: string; status: string; holdExpiresAt: string };
+type Payment = { clientSecret: string | null; amountMinor: number; currencyCode: string; status: string };
+
+const stripeKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
+const stripePromise = stripeKey ? loadStripe(stripeKey) : null;
+const spaceTypes: { value: SpaceType; label: string }[] = [
+  { value: 'APARTMENT', label: 'Apartment' },
+  { value: 'OFFICE', label: 'Office' },
+  { value: 'DRIVEWAY', label: 'Driveway' },
+  { value: 'GARAGE', label: 'Garage' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+const tomorrow = () => {
+  const value = new Date();
+  value.setDate(value.getDate() + 1);
+  return value.toISOString().slice(0, 10);
+};
+const toIso = (date: string, time: string) => new Date(`${date}T${time}:00`).toISOString();
+const addMinutes = (time: string, minutes: number) => {
+  const [hours, mins] = time.split(':').map(Number);
+  return new Date(2000, 0, 1, hours, mins + minutes).toTimeString().slice(0, 5);
+};
+const formatMoney = (minor: number, currency = 'EUR') =>
+  new Intl.NumberFormat('en', { style: 'currency', currency }).format(minor / 100);
+const formatTime = (value: string) =>
+  new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(value));
+
+function PaymentPanel({ reservation, payment, onComplete }: { reservation: Reservation; payment: Payment; onComplete: (message: string) => void }) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!stripe || !elements) return;
+    setBusy(true);
+    setError('');
+    const result = await stripe.confirmPayment({
+      elements,
+      confirmParams: { return_url: `${window.location.origin}/?payment=complete` },
+      redirect: 'if_required',
+    });
+    if (result.error) setError(result.error.message ?? 'Payment could not be completed.');
+    else onComplete('Payment submitted. Stripe will confirm the reservation through the webhook.');
+    setBusy(false);
+  }
+
+  return (
+    <form className={styles.paymentForm} onSubmit={submit}>
+      <div className={styles.paymentSummary}><span>Reservation hold</span><strong>{formatMoney(payment.amountMinor, payment.currencyCode)}</strong></div>
+      <PaymentElement />
+      {error && <p className={styles.error}>{error}</p>}
+      <button className={styles.primaryButton} disabled={busy || !stripe} type="submit">{busy ? 'Processing…' : `Pay ${formatMoney(payment.amountMinor, payment.currencyCode)}`}</button>
+      <p className={styles.helpText}>Hold {reservation.id.slice(0, 8)} · expires soon</p>
+    </form>
+  );
+}
 
 export default function Home() {
+  const [token, setToken] = useState<string | null>(() =>
+    typeof window === 'undefined' ? null : window.localStorage.getItem('parkmate.accessToken'),
+  );
+  const [user, setUser] = useState<User | null>(null);
+  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [selectedSpace, setSelectedSpace] = useState<Space | null>(null);
+  const [availability, setAvailability] = useState<Availability | null>(null);
+  const [selectedInterval, setSelectedInterval] = useState<{ start: string; end: string } | null>(null);
+  const [city, setCity] = useState('');
+  const [spaceType, setSpaceType] = useState<SpaceType | ''>('');
+  const [date, setDate] = useState('');
+  const [startTime, setStartTime] = useState('09:00');
+  const [duration, setDuration] = useState(60);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authRole, setAuthRole] = useState<Role>('DRIVER');
+  const [authForm, setAuthForm] = useState({ email: '', password: '', displayName: '' });
+  const [hostForm, setHostForm] = useState({ name: '', description: '', spaceType: 'APARTMENT' as SpaceType, addressLine1: '', city: '', postalCode: '', countryCode: 'DE', timezone: 'Europe/Berlin', latitude: '52.52', longitude: '13.405', hourlyRate: '5' });
+  const [schedule, setSchedule] = useState({ weekday: 1, startLocal: '09:00', endLocal: '17:00' });
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [checkout, setCheckout] = useState<{ reservation: Reservation; payment: Payment } | null>(null);
+  const endTime = useMemo(() => addMinutes(startTime, duration), [startTime, duration]);
+
+  useEffect(() => {
+    const savedToken = window.localStorage.getItem('parkmate.accessToken');
+    if (savedToken) {
+      apiFetch<User>('/auth/me', {}, savedToken).then(setUser).catch(() => window.localStorage.removeItem('parkmate.accessToken'));
+    }
+    apiFetch<Space[]>('/spaces').then(setSpaces).catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not load spaces.'));
+  }, []);
+
+  async function searchSpaces(event?: FormEvent) {
+    event?.preventDefault();
+    try {
+      setLoading(true); setError('');
+      const params = new URLSearchParams();
+      if (city.trim()) params.set('city', city.trim());
+      if (spaceType) params.set('spaceType', spaceType);
+      setSpaces(await apiFetch<Space[]>(`/spaces${params.size ? `?${params}` : ''}`));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load spaces.'); }
+    finally { setLoading(false); }
+  }
+
+  async function loadAvailability(space: Space, nextDate = date) {
+    try {
+      setSelectedSpace(space); setSelectedInterval(null); setError('');
+      const resolvedDate = nextDate || tomorrow();
+      if (!date) setDate(resolvedDate);
+      const from = toIso(resolvedDate, '00:00');
+      const next = new Date(`${resolvedDate}T00:00:00`); next.setDate(next.getDate() + 1);
+      setAvailability(await apiFetch<Availability>(`/spaces/${space.id}/availability?from=${encodeURIComponent(from)}&to=${encodeURIComponent(next.toISOString())}`));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load availability.'); }
+  }
+
+  async function submitAuth(event: FormEvent) {
+    event.preventDefault();
+    try {
+      setLoading(true); setError('');
+      const response = await apiFetch<{ accessToken: string; user: User }>(`/auth/${authMode}`, { method: 'POST', body: JSON.stringify({ ...authForm, ...(authMode === 'register' ? { role: authRole } : {}) }) });
+      window.localStorage.setItem('parkmate.accessToken', response.accessToken);
+      setToken(response.accessToken); setUser(response.user); setMessage(`Welcome, ${response.user.displayName}.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Authentication failed.'); }
+    finally { setLoading(false); }
+  }
+
+  function signOut() {
+    window.localStorage.removeItem('parkmate.accessToken'); setToken(null); setUser(null); setCheckout(null); setMessage('Signed out.');
+  }
+
+  async function reserveSelected() {
+    if (!token) { setError('Sign in as a driver before reserving a space.'); return; }
+    if (!selectedSpace) return;
+    try {
+      setLoading(true); setError('');
+      const reservation = await apiFetch<Reservation>('/reservations/holds', { method: 'POST', headers: { 'Idempotency-Key': `web-${Date.now()}-${Math.random().toString(16).slice(2)}` }, body: JSON.stringify({ spaceId: selectedSpace.id, startAt: toIso(date, startTime), endAt: toIso(date, endTime) }) }, token);
+      const payment = await apiFetch<Payment>(`/reservations/${reservation.id}/payment-intent`, { method: 'POST', headers: { 'Idempotency-Key': `payment-${reservation.id}` } }, token);
+      setCheckout({ reservation, payment }); setMessage('Your time is held for checkout.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create reservation.'); }
+    finally { setLoading(false); }
+  }
+
+  async function createHostSpace(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    try {
+      setLoading(true); setError('');
+      const space = await apiFetch<Space>('/spaces', { method: 'POST', body: JSON.stringify({ ...hostForm, latitude: Number(hostForm.latitude), longitude: Number(hostForm.longitude), hourlyRateMinor: Math.round(Number(hostForm.hourlyRate) * 100) }) }, token);
+      await apiFetch(`/spaces/${space.id}/availability`, { method: 'PUT', body: JSON.stringify({ windows: [schedule] }) }, token);
+      await apiFetch(`/spaces/${space.id}/publish`, { method: 'POST' }, token);
+      setMessage('Listing published. Drivers can now discover it.'); setHostForm((current) => ({ ...current, name: '', description: '' })); await searchSpaces();
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not publish listing.'); }
+    finally { setLoading(false); }
+  }
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className={styles.shell}>
+      <nav className={styles.navbar}><a className={styles.brand} href="#top"><span className={styles.brandMark}>P</span>parkmate</a><div className={styles.navLinks}><a href="#find">Find a space</a><a href="#host">List your space</a>{user ? <button className={styles.navButton} onClick={signOut}>Sign out</button> : <a href="#account">Sign in</a>}</div></nav>
+      <section className={styles.hero} id="top"><div className={styles.heroCopy}><p className={styles.eyebrow}>Parking that fits your day</p><h1>Turn spare space into <em>easy arrivals.</em></h1><p className={styles.heroLead}>Find a trusted parking spot near home, work, or wherever the day takes you. Book only the minutes you need.</p><a className={styles.primaryButton} href="#find">Find a space</a></div><div className={styles.heroCard}><div className={styles.mapGrid} /><div className={`${styles.mapPin} ${styles.pinOne}`}>P</div><div className={`${styles.mapPin} ${styles.pinTwo}`}>P</div><div className={styles.mapCardLabel}><span className={styles.liveDot} /> Live availability</div></div></section>
+      <section className={styles.trustRow}><div><strong>10 min</strong><span>shortest booking</span></div><div><strong>€5.00</strong><span>example hourly rate</span></div><div><strong>24/7</strong><span>spaces when you need them</span></div></section>
+
+      <section className={styles.section} id="find"><div className={styles.sectionHeading}><div><p className={styles.eyebrow}>For drivers</p><h2>Find your next spot</h2></div><p>Every listing shows the open intervals inside the host’s schedule, so short stays stay possible.</p></div><form className={styles.searchBar} onSubmit={searchSpaces}><label><span>Where</span><input value={city} onChange={(event) => setCity(event.target.value)} placeholder="City, neighbourhood, or postcode" /></label><label><span>Space type</span><select value={spaceType} onChange={(event) => setSpaceType(event.target.value as SpaceType | '')}><option value="">All spaces</option>{spaceTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label><button className={styles.darkButton} type="submit" disabled={loading}>{loading ? 'Searching…' : 'Search spaces'}</button></form>{error && <p className={styles.errorBanner}>{error}</p>}{message && <p className={styles.successBanner}>{message}</p>}
+        <div className={styles.contentGrid}><div className={styles.listColumn}>{spaces.length ? spaces.map((space) => <article className={`${styles.spaceCard} ${selectedSpace?.id === space.id ? styles.selectedCard : ''}`} key={space.id}><div className={styles.spaceVisual}><span>{space.spaceType === 'APARTMENT' ? 'APT' : space.spaceType === 'OFFICE' ? 'OFF' : 'P'}</span><div className={styles.visualLines} /></div><div className={styles.spaceBody}><div className={styles.cardTopline}><span className={styles.tag}>{space.spaceType}</span><strong>{formatMoney(space.hourlyRateMinor)}<small>/hr</small></strong></div><h3>{space.name}</h3><p>{space.addressLine1}, {space.city}</p><button className={styles.textButton} onClick={() => loadAvailability(space)}>See availability <span>↗</span></button></div></article>) : <div className={styles.emptyState}><span className={styles.emptyIcon}>⌖</span><h3>No published spaces yet</h3><p>Be the first host in this area, or try clearing the filters.</p></div>}</div>
+          <aside className={styles.bookingPanel}>{selectedSpace ? <><div className={styles.panelHeader}><div><p className={styles.eyebrow}>Selected space</p><h3>{selectedSpace.name}</h3></div><button className={styles.closeButton} onClick={() => setSelectedSpace(null)} aria-label="Close">×</button></div><p className={styles.muted}>{selectedSpace.city} · {selectedSpace.timezone}</p><label className={styles.field}><span>Date</span><input type="date" min={date || undefined} value={date} onChange={(event) => { setDate(event.target.value); loadAvailability(selectedSpace, event.target.value); }} /></label><div className={styles.twoFields}><label className={styles.field}><span>Start</span><input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} /></label><label className={styles.field}><span>Duration</span><select value={duration} onChange={(event) => setDuration(Number(event.target.value))}><option value={20}>20 minutes</option><option value={30}>30 minutes</option><option value={60}>1 hour</option><option value={120}>2 hours</option><option value={180}>3 hours</option></select></label></div>{availability && <div className={styles.intervals}><span className={styles.label}>Open intervals</span>{availability.intervals.length ? availability.intervals.map((interval) => <button className={`${styles.interval} ${selectedInterval?.start === interval.start ? styles.activeInterval : ''}`} key={interval.start} onClick={() => { setSelectedInterval(interval); setStartTime(new Date(interval.start).toTimeString().slice(0, 5)); }}>{formatTime(interval.start)} – {formatTime(interval.end)}</button>) : <p className={styles.muted}>No open intervals for this date.</p>}</div>}<div className={styles.bookingTotal}><span>Estimated total</span><strong>{formatMoney(Math.round(selectedSpace.hourlyRateMinor * duration / 60))}</strong></div><button className={styles.primaryButtonWide} disabled={loading} onClick={reserveSelected}>{loading ? 'Preparing hold…' : user ? 'Hold & continue to payment' : 'Sign in to reserve'}</button></> : <div className={styles.placeholderPanel}><span className={styles.panelIcon}>✦</span><h3>Choose a space</h3><p>Select any listing to see live availability and book the exact time you need.</p></div>}</aside>
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </section>
+
+      <section className={styles.accountSection} id="account"><div className={styles.accountIntro}><p className={styles.eyebrow}>Your account</p><h2>{user ? `Good to see you, ${user.displayName}.` : 'Keep your parking plans in one place.'}</h2><p>{user ? `${user.role === 'HOST' ? 'Publish and manage your spaces.' : 'Your next reservation is only a few clicks away.'}` : 'Sign in to reserve a space, or create a host account to share an apartment or office spot.'}</p></div>{!user ? <form className={styles.accountCard} onSubmit={submitAuth}><div className={styles.tabs}><button type="button" className={authMode === 'login' ? styles.activeTab : ''} onClick={() => setAuthMode('login')}>Sign in</button><button type="button" className={authMode === 'register' ? styles.activeTab : ''} onClick={() => setAuthMode('register')}>Create account</button></div>{authMode === 'register' && <><label className={styles.field}><span>Name</span><input required value={authForm.displayName} onChange={(event) => setAuthForm({ ...authForm, displayName: event.target.value })} placeholder="Your name" /></label><label className={styles.field}><span>I am joining as</span><select value={authRole} onChange={(event) => setAuthRole(event.target.value as Role)}><option value="DRIVER">Driver</option><option value="HOST">Host</option></select></label></>}<label className={styles.field}><span>Email</span><input required type="email" value={authForm.email} onChange={(event) => setAuthForm({ ...authForm, email: event.target.value })} placeholder="you@example.com" /></label><label className={styles.field}><span>Password</span><input required minLength={authMode === 'register' ? 8 : 1} type="password" value={authForm.password} onChange={(event) => setAuthForm({ ...authForm, password: event.target.value })} placeholder="••••••••" /></label><button className={styles.darkButton} disabled={loading} type="submit">{loading ? 'Working…' : authMode === 'login' ? 'Sign in' : 'Create account'}</button></form> : <div className={styles.signedIn}><span className={styles.avatar}>{user.displayName.slice(0, 1).toUpperCase()}</span><div><strong>{user.email}</strong><p>{user.role} account</p></div><button className={styles.textButton} onClick={signOut}>Sign out</button></div>}</section>
+
+      {user?.role === 'HOST' && <section className={styles.section} id="host"><div className={styles.sectionHeading}><div><p className={styles.eyebrow}>For hosts</p><h2>Share a space that sits idle</h2></div><p>Apartment and office spots can be available only during the hours you choose.</p></div><form className={styles.hostForm} onSubmit={createHostSpace}><div className={styles.formIntro}><span className={styles.stepNumber}>01</span><div><h3>Create a listing</h3><p>Tell drivers what they’ll find.</p></div></div><div className={styles.formFields}><label className={styles.field}><span>Listing name</span><input required value={hostForm.name} onChange={(event) => setHostForm({ ...hostForm, name: event.target.value })} placeholder="Quiet office spot near Mitte" /></label><label className={styles.field}><span>Space type</span><select value={hostForm.spaceType} onChange={(event) => setHostForm({ ...hostForm, spaceType: event.target.value as SpaceType })}>{spaceTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label><label className={`${styles.field} ${styles.fullField}`}><span>Description</span><textarea value={hostForm.description} onChange={(event) => setHostForm({ ...hostForm, description: event.target.value })} placeholder="Covered, easy access, suitable for a small car…" /></label><label className={styles.field}><span>Address</span><input required value={hostForm.addressLine1} onChange={(event) => setHostForm({ ...hostForm, addressLine1: event.target.value })} placeholder="Street and number" /></label><label className={styles.field}><span>City</span><input required value={hostForm.city} onChange={(event) => setHostForm({ ...hostForm, city: event.target.value })} placeholder="Berlin" /></label><label className={styles.field}><span>Postcode</span><input required value={hostForm.postalCode} onChange={(event) => setHostForm({ ...hostForm, postalCode: event.target.value })} placeholder="10115" /></label><label className={styles.field}><span>Hourly rate (€)</span><input required min="0" step="0.50" type="number" value={hostForm.hourlyRate} onChange={(event) => setHostForm({ ...hostForm, hourlyRate: event.target.value })} /></label></div><div className={styles.formIntro}><span className={styles.stepNumber}>02</span><div><h3>Set recurring availability</h3><p>We’ll show the free gaps inside this window.</p></div></div><div className={styles.scheduleFields}><label className={styles.field}><span>Weekday</span><select value={schedule.weekday} onChange={(event) => setSchedule({ ...schedule, weekday: Number(event.target.value) })}><option value={1}>Monday</option><option value={2}>Tuesday</option><option value={3}>Wednesday</option><option value={4}>Thursday</option><option value={5}>Friday</option><option value={6}>Saturday</option><option value={7}>Sunday</option></select></label><label className={styles.field}><span>Available from</span><input type="time" value={schedule.startLocal} onChange={(event) => setSchedule({ ...schedule, startLocal: event.target.value })} /></label><label className={styles.field}><span>Available until</span><input type="time" value={schedule.endLocal} onChange={(event) => setSchedule({ ...schedule, endLocal: event.target.value })} /></label></div><button className={styles.primaryButtonWide} disabled={loading} type="submit">{loading ? 'Publishing…' : 'Publish listing'}</button></form></section>}
+
+      <footer className={styles.footer}><a className={styles.brand} href="#top"><span className={styles.brandMark}>P</span>parkmate</a><span>Make room for better arrivals.</span></footer>
+      {checkout && <div className={styles.modalBackdrop}><div className={styles.checkoutModal}><div className={styles.panelHeader}><div><p className={styles.eyebrow}>Secure checkout</p><h2>Finish your booking</h2></div><button className={styles.closeButton} onClick={() => setCheckout(null)} aria-label="Close">×</button></div>{stripePromise && checkout.payment.clientSecret ? <Elements stripe={stripePromise} options={{ clientSecret: checkout.payment.clientSecret, appearance: { theme: 'stripe', variables: { colorPrimary: '#255c48', borderRadius: '10px' } } }}><PaymentPanel reservation={checkout.reservation} payment={checkout.payment} onComplete={setMessage} /></Elements> : <div className={styles.placeholderPanel}><h3>Stripe publishable key is not configured</h3><p>Add NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY to the frontend environment, then reload the page. Your reservation hold is active while you do that.</p></div>}</div></div>}
+    </main>
   );
 }

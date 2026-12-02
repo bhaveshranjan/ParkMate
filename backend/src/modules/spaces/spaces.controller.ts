@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -14,12 +15,18 @@ import type { AuthenticatedRequest } from '../auth/auth.types.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { CreateSpaceDto } from './dto/create-space.dto.js';
+import { ListSpacesQueryDto } from './dto/list-spaces-query.dto.js';
 import { UpdateSpaceDto } from './dto/update-space.dto.js';
 import { SpacesService } from './spaces.service.js';
 
 @Controller('spaces')
 export class SpacesController {
   constructor(private readonly spaces: SpacesService) {}
+
+  @Get()
+  listPublished(@Query() query: ListSpacesQueryDto) {
+    return this.spaces.listPublished(query);
+  }
 
   @Get('mine')
   @UseGuards(JwtAuthGuard, RolesGuard)
