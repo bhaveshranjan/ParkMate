@@ -23,7 +23,7 @@ GET /api/spaces?city=...&spaceType=...
 PUT /api/spaces/:spaceId/availability
 ```
 
-Implementation commit: pending
+Implementation commit: `d5fc2aa feat(phase-5): add driver and host web MVP`
 
 ## Deferred frontend decisions
 
