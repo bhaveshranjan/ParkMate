@@ -33,6 +33,14 @@ type Space = {
 type Availability = { intervals: { start: string; end: string }[] };
 type Reservation = { id: string; priceMinor: number; currencyCode: string; status: string; holdExpiresAt: string };
 type Payment = { clientSecret: string | null; amountMinor: number; currencyCode: string; status: string };
+type ConnectStatus = {
+  accountId: string | null;
+  status: 'NOT_STARTED' | 'PENDING' | 'READY';
+  transfersStatus: string | null;
+  payoutsStatus: string | null;
+  requirementsDue: string[];
+  readyForTransfers: boolean;
+};
 
 const stripeKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
 const stripePromise = stripeKey ? loadStripe(stripeKey) : null;
@@ -114,12 +122,15 @@ export default function Home() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [checkout, setCheckout] = useState<{ reservation: Reservation; payment: Payment } | null>(null);
+  const [connectStatus, setConnectStatus] = useState<ConnectStatus | null>(null);
+  const [connectLoading, setConnectLoading] = useState(false);
   const endTime = useMemo(() => addMinutes(startTime, duration), [startTime, duration]);
 
   useEffect(() => {
     const savedToken = window.localStorage.getItem('parkmate.accessToken');
     if (savedToken) {
       apiFetch<User>('/auth/me', {}, savedToken).then(setUser).catch(() => window.localStorage.removeItem('parkmate.accessToken'));
+      apiFetch<ConnectStatus>('/connect/status', {}, savedToken).then(setConnectStatus).catch(() => undefined);
     }
     apiFetch<Space[]>('/spaces').then(setSpaces).catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not load spaces.'));
   }, []);
@@ -154,12 +165,39 @@ export default function Home() {
       const response = await apiFetch<{ accessToken: string; user: User }>(`/auth/${authMode}`, { method: 'POST', body: JSON.stringify({ ...authForm, ...(authMode === 'register' ? { role: authRole } : {}) }) });
       window.localStorage.setItem('parkmate.accessToken', response.accessToken);
       setToken(response.accessToken); setUser(response.user); setMessage(`Welcome, ${response.user.displayName}.`);
+      if (response.user.role === 'HOST') {
+        apiFetch<ConnectStatus>('/connect/status', {}, response.accessToken).then(setConnectStatus).catch(() => undefined);
+      }
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Authentication failed.'); }
     finally { setLoading(false); }
   }
 
   function signOut() {
-    window.localStorage.removeItem('parkmate.accessToken'); setToken(null); setUser(null); setCheckout(null); setMessage('Signed out.');
+    window.localStorage.removeItem('parkmate.accessToken'); setToken(null); setUser(null); setCheckout(null); setConnectStatus(null); setMessage('Signed out.');
+  }
+
+  async function startConnectOnboarding() {
+    if (!token) return;
+    try {
+      setConnectLoading(true); setError('');
+      const response = await apiFetch<{ url: string }>('/connect/onboarding', { method: 'POST' }, token);
+      window.location.assign(response.url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not start host verification.');
+      setConnectLoading(false);
+    }
+  }
+
+  async function openConnectDashboard() {
+    if (!token) return;
+    try {
+      setConnectLoading(true); setError('');
+      const response = await apiFetch<{ url: string }>('/connect/dashboard', { method: 'POST' }, token);
+      window.location.assign(response.url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open the host dashboard.');
+      setConnectLoading(false);
+    }
   }
 
   async function reserveSelected() {
@@ -203,6 +241,7 @@ export default function Home() {
 
       {user?.role === 'HOST' && <section className={styles.section} id="host"><div className={styles.sectionHeading}><div><p className={styles.eyebrow}>For hosts</p><h2>Share a space that sits idle</h2></div><p>Apartment and office spots can be available only during the hours you choose.</p></div><form className={styles.hostForm} onSubmit={createHostSpace}><div className={styles.formIntro}><span className={styles.stepNumber}>01</span><div><h3>Create a listing</h3><p>Tell drivers what they’ll find.</p></div></div><div className={styles.formFields}><label className={styles.field}><span>Listing name</span><input required value={hostForm.name} onChange={(event) => setHostForm({ ...hostForm, name: event.target.value })} placeholder="Quiet office spot near Mitte" /></label><label className={styles.field}><span>Space type</span><select value={hostForm.spaceType} onChange={(event) => setHostForm({ ...hostForm, spaceType: event.target.value as SpaceType })}>{spaceTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label><label className={`${styles.field} ${styles.fullField}`}><span>Description</span><textarea value={hostForm.description} onChange={(event) => setHostForm({ ...hostForm, description: event.target.value })} placeholder="Covered, easy access, suitable for a small car…" /></label><label className={styles.field}><span>Address</span><input required value={hostForm.addressLine1} onChange={(event) => setHostForm({ ...hostForm, addressLine1: event.target.value })} placeholder="Street and number" /></label><label className={styles.field}><span>City</span><input required value={hostForm.city} onChange={(event) => setHostForm({ ...hostForm, city: event.target.value })} placeholder="Berlin" /></label><label className={styles.field}><span>Postcode</span><input required value={hostForm.postalCode} onChange={(event) => setHostForm({ ...hostForm, postalCode: event.target.value })} placeholder="10115" /></label><label className={styles.field}><span>Hourly rate (€)</span><input required min="0" step="0.50" type="number" value={hostForm.hourlyRate} onChange={(event) => setHostForm({ ...hostForm, hourlyRate: event.target.value })} /></label></div><div className={styles.formIntro}><span className={styles.stepNumber}>02</span><div><h3>Set recurring availability</h3><p>We’ll show the free gaps inside this window.</p></div></div><div className={styles.scheduleFields}><label className={styles.field}><span>Weekday</span><select value={schedule.weekday} onChange={(event) => setSchedule({ ...schedule, weekday: Number(event.target.value) })}><option value={1}>Monday</option><option value={2}>Tuesday</option><option value={3}>Wednesday</option><option value={4}>Thursday</option><option value={5}>Friday</option><option value={6}>Saturday</option><option value={7}>Sunday</option></select></label><label className={styles.field}><span>Available from</span><input type="time" value={schedule.startLocal} onChange={(event) => setSchedule({ ...schedule, startLocal: event.target.value })} /></label><label className={styles.field}><span>Available until</span><input type="time" value={schedule.endLocal} onChange={(event) => setSchedule({ ...schedule, endLocal: event.target.value })} /></label></div><button className={styles.primaryButtonWide} disabled={loading} type="submit">{loading ? 'Publishing…' : 'Publish listing'}</button></form></section>}
 
+      {user?.role === 'HOST' && <section className={styles.connectSection} id="payouts"><div className={styles.connectCard}><div><p className={styles.eyebrow}>Host payouts</p><h2>Get paid for every booking</h2><p>Stripe verifies your identity and payout details before ParkMate can route booking proceeds to you.</p></div><div className={styles.connectState}><span className={`${styles.statusPill} ${connectStatus?.readyForTransfers ? styles.readyPill : ''}`}>{connectStatus?.status === 'READY' ? 'Ready for payouts' : connectStatus?.status === 'PENDING' ? 'Verification in progress' : 'Setup required'}</span><p>{connectStatus?.requirementsDue?.length ? `${connectStatus.requirementsDue.length} verification item(s) still due.` : 'Complete Stripe onboarding to unlock transfers and payouts.'}</p><div className={styles.connectActions}><button className={styles.primaryButton} disabled={connectLoading} onClick={startConnectOnboarding}>{connectLoading ? 'Opening…' : connectStatus?.accountId ? 'Continue verification' : 'Start payout setup'}</button>{connectStatus?.accountId && <button className={styles.outlineButton} disabled={connectLoading || !connectStatus.readyForTransfers} onClick={openConnectDashboard}>Open earnings dashboard</button>}</div></div></div></section>}
       <footer className={styles.footer}><a className={styles.brand} href="#top"><span className={styles.brandMark}>P</span>parkmate</a><span>Make room for better arrivals.</span></footer>
       {checkout && <div className={styles.modalBackdrop}><div className={styles.checkoutModal}><div className={styles.panelHeader}><div><p className={styles.eyebrow}>Secure checkout</p><h2>Finish your booking</h2></div><button className={styles.closeButton} onClick={() => setCheckout(null)} aria-label="Close">×</button></div>{stripePromise && checkout.payment.clientSecret ? <Elements stripe={stripePromise} options={{ clientSecret: checkout.payment.clientSecret, appearance: { theme: 'stripe', variables: { colorPrimary: '#255c48', borderRadius: '10px' } } }}><PaymentPanel reservation={checkout.reservation} payment={checkout.payment} onComplete={setMessage} /></Elements> : <div className={styles.placeholderPanel}><h3>Stripe publishable key is not configured</h3><p>Add NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY to the frontend environment, then reload the page. Your reservation hold is active while you do that.</p></div>}</div></div>}
     </main>
