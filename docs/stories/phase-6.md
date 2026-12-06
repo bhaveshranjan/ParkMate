@@ -46,7 +46,10 @@ Current marketplace assumption:
 - Account configuration: recipient with Stripe balance transfers requested
 - Platform fee: configurable with `PLATFORM_FEE_BPS`; default development value is `0`
 
-Implementation commit: `1a182cc feat(phase-6): add Connect host onboarding`
+Implementation commits:
+
+- `1a182cc feat(phase-6): add Connect host onboarding`
+- `2dff32e feat(phase-6): release host funds after sessions`
 
 ## Remaining payment-routing decisions
 
