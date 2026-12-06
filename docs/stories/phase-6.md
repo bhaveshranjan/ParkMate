@@ -31,7 +31,7 @@ Current marketplace assumption:
 - Charge pattern: destination charges as the default single-host marketplace flow
 - Account configuration: recipient with Stripe balance transfers requested
 
-Implementation commit: pending
+Implementation commit: `1a182cc feat(phase-6): add Connect host onboarding`
 
 ## Deferred payment-routing decisions
 
