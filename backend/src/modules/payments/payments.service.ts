@@ -135,6 +135,26 @@ export class PaymentsService {
         return { received: true, duplicate: true };
       }
 
+      if (event.type.startsWith('transfer.')) {
+        const transfer = event.data.object as Stripe.Transfer;
+        const eventType = event.type as string;
+        const transferStatus =
+          eventType === 'transfer.paid' ? 'PAID' :
+          eventType === 'transfer.failed' || eventType === 'transfer.reversed' ? 'FAILED' :
+          'PENDING';
+        await client.query(
+          `UPDATE payout_transfers
+           SET provider_transfer_id = COALESCE(provider_transfer_id, $1),
+               status = $2,
+               failure_message = CASE WHEN $2 = 'FAILED' THEN $3 ELSE NULL END,
+               paid_at = CASE WHEN $2 = 'PAID' THEN now() ELSE NULL END,
+               updated_at = now()
+           WHERE provider_transfer_id = $1 OR reservation_id = $4`,
+          [transfer.id, transferStatus, eventType, transfer.metadata?.reservationId ?? null],
+        );
+        return { received: true };
+      }
+
       const paymentResult = await client.query<PaymentRow>(
         `SELECT id, reservation_id, payer_id, provider, provider_payment_id,
                 amount_minor, currency_code, status

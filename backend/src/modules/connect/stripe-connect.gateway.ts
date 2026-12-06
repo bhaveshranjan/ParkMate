@@ -9,6 +9,14 @@ export interface CreateRecipientInput {
   userId: string;
 }
 
+export interface CreateTransferInput {
+  amountMinor: number;
+  currencyCode: string;
+  destinationAccountId: string;
+  reservationId: string;
+  idempotencyKey: string;
+}
+
 @Injectable()
 export class StripeConnectGateway {
   private readonly client: Stripe | null;
@@ -107,5 +115,20 @@ export class StripeConnectGateway {
     return this.getClient().v2.core.accounts.retrieve(accountId, {
       include: ['configuration.recipient', 'requirements'],
     });
+  }
+
+  async createTransfer(input: CreateTransferInput) {
+    return this.getClient().transfers.create(
+      {
+        amount: input.amountMinor,
+        currency: input.currencyCode.toLowerCase(),
+        destination: input.destinationAccountId,
+        metadata: {
+          reservationId: input.reservationId,
+          transferKind: 'session_complete_host_payout',
+        },
+      },
+      { idempotencyKey: input.idempotencyKey },
+    );
   }
 }

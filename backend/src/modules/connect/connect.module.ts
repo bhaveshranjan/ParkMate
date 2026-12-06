@@ -8,6 +8,6 @@ import { StripeConnectGateway } from './stripe-connect.gateway.js';
   imports: [AuthModule],
   controllers: [ConnectController],
   providers: [ConnectService, StripeConnectGateway],
-  exports: [ConnectService],
+  exports: [ConnectService, StripeConnectGateway],
 })
 export class ConnectModule {}
