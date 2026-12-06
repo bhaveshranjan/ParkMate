@@ -140,7 +140,11 @@ export class PayoutsService {
       throw new ConflictException('Only successfully paid reservations can be released');
     }
 
-    if (!reservation.stripe_account_id) {
+    if (
+      !reservation.stripe_account_id ||
+      reservation.stripe_connect_transfers_status !== 'active' ||
+      reservation.stripe_connect_payouts_status !== 'active'
+    ) {
       throw new ConflictException('Host Stripe Connect onboarding is not ready');
     }
 
@@ -214,11 +218,14 @@ export class PayoutsService {
       id: string;
       host_id: string;
       stripe_account_id: string | null;
+      stripe_connect_transfers_status: string | null;
+      stripe_connect_payouts_status: string | null;
       amount_minor: number;
       currency_code: string;
       payment_status: string;
     }>(
       `SELECT r.id, s.owner_id AS host_id, u.stripe_connect_account_id,
+              u.stripe_connect_transfers_status, u.stripe_connect_payouts_status,
               r.price_minor AS amount_minor, s.currency_code,
               p.status AS payment_status
        FROM reservations r
