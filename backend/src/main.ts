@@ -1,12 +1,15 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
+import { loadEnvironment } from './config/environment.js';
 
 async function bootstrap() {
+  const environment = loadEnvironment();
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
     rawBody: true,
   });
+  app.enableShutdownHooks();
   app.setGlobalPrefix('api');
   app.useGlobalPipes(
     new ValidationPipe({
@@ -16,8 +19,8 @@ async function bootstrap() {
     }),
   );
   app.enableCors({
-    origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000',
+    origin: environment.frontendOrigins,
   });
-  await app.listen(process.env.PORT ?? 3001);
+  await app.listen(environment.port);
 }
 await bootstrap();
