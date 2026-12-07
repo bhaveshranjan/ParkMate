@@ -9,6 +9,13 @@ import { DatabaseService } from '../../database/database.service.js';
 import { AuthenticatedUser } from '../auth/auth.types.js';
 import { StripeGateway } from './stripe.gateway.js';
 
+export interface CreateRefundInput {
+  paymentIntentId: string;
+  amountMinor: number;
+  reservationId: string;
+  idempotencyKey: string;
+}
+
 interface ReservationPaymentRow {
   reservation_id: string;
   driver_id: string;
@@ -118,6 +125,10 @@ export class PaymentsService {
     }
   }
 
+  createRefund(input: CreateRefundInput) {
+    return this.stripe.createRefund(input, input.idempotencyKey);
+  }
+
   async handleStripeWebhook(rawBody: Buffer, signature: string) {
     const event = this.stripe.constructWebhookEvent(rawBody, signature);
     const intent = event.data.object as Stripe.PaymentIntent;
@@ -152,6 +163,47 @@ export class PaymentsService {
            WHERE provider_transfer_id = $1 OR reservation_id = $4`,
           [transfer.id, transferStatus, eventType, transfer.metadata?.reservationId ?? null],
         );
+        return { received: true };
+      }
+
+      if (event.type.startsWith('refund.')) {
+        const refund = event.data.object as Stripe.Refund;
+        const refundStatus =
+          refund.status === 'succeeded'
+            ? 'SUCCEEDED'
+            : refund.status === 'pending'
+              ? 'PENDING'
+              : 'FAILED';
+        const refundResult = await client.query<{ payment_id: string; amount_minor: number }>(
+          `SELECT payment_id, amount_minor
+           FROM payment_refunds
+           WHERE provider_refund_id = $1
+           FOR UPDATE`,
+          [refund.id],
+        );
+        const storedRefund = refundResult.rows[0];
+        if (!storedRefund) {
+          return { received: true, ignored: true };
+        }
+
+        await client.query(
+          `UPDATE payment_refunds
+           SET status = $2, failure_message = CASE WHEN $2 = 'FAILED' THEN $3 ELSE NULL END,
+               completed_at = CASE WHEN $2 = 'SUCCEEDED' THEN now() ELSE NULL END,
+               updated_at = now()
+           WHERE provider_refund_id = $1`,
+          [refund.id, refundStatus, event.type],
+        );
+        if (refundStatus === 'SUCCEEDED') {
+          await client.query(
+            `UPDATE payments SET status = CASE
+               WHEN amount_minor = $2 THEN 'REFUNDED'::payment_status
+               ELSE 'PARTIALLY_REFUNDED'::payment_status
+             END, updated_at = now()
+             WHERE id = $1`,
+            [storedRefund.payment_id, storedRefund.amount_minor],
+          );
+        }
         return { received: true };
       }
 

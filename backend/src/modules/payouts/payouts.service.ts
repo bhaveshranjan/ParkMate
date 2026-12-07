@@ -136,7 +136,7 @@ export class PayoutsService {
       throw new NotFoundException('Transfer-ready reservation not found');
     }
 
-    if (reservation.payment_status !== 'SUCCEEDED') {
+    if (!reservation.is_free_booking && reservation.payment_status !== 'SUCCEEDED') {
       throw new ConflictException('Only successfully paid reservations can be released');
     }
 
@@ -220,18 +220,19 @@ export class PayoutsService {
       stripe_account_id: string | null;
       stripe_connect_transfers_status: string | null;
       stripe_connect_payouts_status: string | null;
+      is_free_booking: boolean;
       amount_minor: number;
       currency_code: string;
       payment_status: string;
     }>(
       `SELECT r.id, s.owner_id AS host_id, u.stripe_connect_account_id,
               u.stripe_connect_transfers_status, u.stripe_connect_payouts_status,
-              r.price_minor AS amount_minor, s.currency_code,
+              r.is_free_booking, r.list_price_minor AS amount_minor, s.currency_code,
               p.status AS payment_status
        FROM reservations r
        JOIN parking_spaces s ON s.id = r.parking_space_id
        JOIN users u ON u.id = s.owner_id
-       JOIN payments p ON p.reservation_id = r.id
+       LEFT JOIN payments p ON p.reservation_id = r.id
        WHERE r.id = $1 AND r.status = 'COMPLETED'`,
       [reservationId],
     );

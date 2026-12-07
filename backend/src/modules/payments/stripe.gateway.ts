@@ -8,6 +8,12 @@ export interface CreatePaymentIntentInput {
   payerId: string;
 }
 
+export interface CreateRefundInput {
+  paymentIntentId: string;
+  amountMinor: number;
+  reservationId: string;
+}
+
 @Injectable()
 export class StripeGateway {
   private readonly client: Stripe | null;
@@ -48,6 +54,23 @@ export class StripeGateway {
     }
 
     return this.client.paymentIntents.retrieve(providerPaymentId);
+  }
+
+  async createRefund(input: CreateRefundInput, idempotencyKey: string) {
+    if (!this.client) {
+      throw new ServiceUnavailableException('Stripe payments are not configured');
+    }
+
+    return this.client.refunds.create(
+      {
+        payment_intent: input.paymentIntentId,
+        amount: input.amountMinor,
+        metadata: {
+          reservationId: input.reservationId,
+        },
+      },
+      { idempotencyKey },
+    );
   }
 
   constructWebhookEvent(rawBody: Buffer, signature: string) {

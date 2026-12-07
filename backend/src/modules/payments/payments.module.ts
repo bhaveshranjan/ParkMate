@@ -8,5 +8,6 @@ import { StripeGateway } from './stripe.gateway.js';
   imports: [AuthModule],
   controllers: [PaymentsController],
   providers: [PaymentsService, StripeGateway],
+  exports: [PaymentsService],
 })
 export class PaymentsModule {}

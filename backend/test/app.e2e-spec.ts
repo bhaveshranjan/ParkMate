@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
+import { DateTime } from 'luxon';
 import { AppModule } from './../src/app.module.js';
 import { DatabaseService } from './../src/database/database.service.js';
 
@@ -113,6 +114,12 @@ describe('AppController (e2e)', () => {
 
   it('creates idempotent holds, blocks overlaps, and restores time after cancellation', async () => {
     const suffix = Date.now();
+    const bookingStart = DateTime.now()
+      .setZone('Europe/Berlin')
+      .plus({ days: 1 })
+      .startOf('day')
+      .set({ hour: 10, minute: 0 });
+    const bookingEnd = bookingStart.plus({ minutes: 20 });
     const host = await request(app.getHttpServer())
       .post('/api/auth/register')
       .send({
@@ -155,8 +162,8 @@ describe('AppController (e2e)', () => {
       .expect(201);
     await database!.query(
       `INSERT INTO availability_windows (parking_space_id, weekday, start_local, end_local)
-       VALUES ($1, 2, '09:00', '17:00')`,
-      [spaceId],
+       VALUES ($1, $2, '09:00', '17:00')`,
+      [spaceId, bookingStart.weekday],
     );
 
     const firstHold = await request(app.getHttpServer())
@@ -165,13 +172,13 @@ describe('AppController (e2e)', () => {
       .set('Idempotency-Key', 'phase3-hold-1')
       .send({
         spaceId,
-        startAt: '2026-12-01T10:00:00+01:00',
-        endAt: '2026-12-01T10:20:00+01:00',
+        startAt: bookingStart.toUTC().toISO()!,
+        endAt: bookingEnd.toUTC().toISO()!,
       })
       .expect(201);
 
-    expect(firstHold.body.status).toBe('HOLD');
-    expect(firstHold.body.priceMinor).toBe(167);
+    expect(firstHold.body.status).toBe('CONFIRMED');
+    expect(firstHold.body.priceMinor).toBe(0);
 
     const retry = await request(app.getHttpServer())
       .post('/api/reservations/holds')
@@ -179,8 +186,8 @@ describe('AppController (e2e)', () => {
       .set('Idempotency-Key', 'phase3-hold-1')
       .send({
         spaceId,
-        startAt: '2026-12-01T10:00:00+01:00',
-        endAt: '2026-12-01T10:20:00+01:00',
+        startAt: bookingStart.toUTC().toISO()!,
+        endAt: bookingEnd.toUTC().toISO()!,
       })
       .expect(201);
     expect(retry.body.id).toBe(firstHold.body.id);
@@ -188,15 +195,15 @@ describe('AppController (e2e)', () => {
     await request(app.getHttpServer())
       .post(`/api/reservations/${firstHold.body.id}/payment-intent`)
       .set('Authorization', `Bearer ${driver.body.accessToken}`)
-      .expect(503);
+      .expect(409);
 
     await request(app.getHttpServer())
       .post('/api/reservations/holds')
       .set('Authorization', `Bearer ${driver.body.accessToken}`)
       .send({
         spaceId,
-        startAt: '2026-12-01T10:10:00+01:00',
-        endAt: '2026-12-01T10:30:00+01:00',
+        startAt: bookingStart.plus({ minutes: 10 }).toUTC().toISO()!,
+        endAt: bookingEnd.plus({ minutes: 10 }).toUTC().toISO()!,
       })
       .expect(409);
 
@@ -211,8 +218,8 @@ describe('AppController (e2e)', () => {
       .set('Authorization', `Bearer ${driver.body.accessToken}`)
       .send({
         spaceId,
-        startAt: '2026-12-01T10:10:00+01:00',
-        endAt: '2026-12-01T10:30:00+01:00',
+        startAt: bookingStart.plus({ minutes: 10 }).toUTC().toISO()!,
+        endAt: bookingEnd.plus({ minutes: 10 }).toUTC().toISO()!,
       })
       .expect(201);
   });

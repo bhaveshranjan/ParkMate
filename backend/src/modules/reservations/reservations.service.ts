@@ -7,7 +7,13 @@ import {
 import { DatabaseService } from '../../database/database.service.js';
 import { AvailabilityQueryService } from '../availability/availability-query.service.js';
 import { AuthenticatedUser, UserRole } from '../auth/auth.types.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { CreateHoldDto } from './dto/create-hold.dto.js';
+import {
+  cancellationRefundPercent,
+  FREE_BOOKING_LIMIT,
+  refundAmountMinor,
+} from './booking-policy.js';
 
 const holdDurationMs = 10 * 60 * 1000;
 
@@ -27,8 +33,29 @@ interface ReservationRow {
   status: string;
   hold_expires_at: Date | null;
   price_minor: number;
+  is_free_booking: boolean;
+  list_price_minor: number;
+  cancellation_refund_percent: number | null;
+  cancellation_refund_amount_minor: number | null;
+  cancelled_at: Date | null;
   created_at: Date;
   updated_at: Date;
+}
+
+interface CancellationRow extends ReservationRow {
+  currency_code: string;
+  payment_id: string | null;
+  provider_payment_id: string | null;
+  payment_status: string | null;
+  paid_amount_minor: number | null;
+}
+
+interface RefundRow {
+  id: string;
+  provider_refund_id: string | null;
+  amount_minor: number;
+  refund_percent: number;
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
 }
 
 @Injectable()
@@ -36,6 +63,7 @@ export class ReservationsService {
   constructor(
     private readonly database: DatabaseService,
     private readonly availability: AvailabilityQueryService,
+    private readonly payments: PaymentsService,
   ) {}
 
   async createHold(
@@ -73,35 +101,56 @@ export class ReservationsService {
       throw new ConflictException('Parking space is not available for the requested time');
     }
 
-    const priceMinor = Math.ceil(
+    const listPriceMinor = Math.ceil(
       (space.hourly_rate_minor * (endAt.getTime() - startAt.getTime())) / 3_600_000,
     );
     const holdExpiresAt = new Date(Date.now() + holdDurationMs);
 
     try {
       const reservation = await this.database.transaction(async (client) => {
+        // Serialise the promotion counter per driver so concurrent holds cannot
+        // allocate more than the first ten free bookings.
+        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [driver.sub]);
         await client.query(
           `UPDATE reservations
            SET status = 'EXPIRED', updated_at = now()
            WHERE status = 'HOLD' AND hold_expires_at <= now()`,
         );
 
+        const freeBookingResult = await client.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count
+           FROM reservations
+           WHERE driver_id = $1 AND is_free_booking = true`,
+          [driver.sub],
+        );
+        const isFreeBooking =
+          Number(freeBookingResult.rows[0]?.count ?? 0) < FREE_BOOKING_LIMIT;
+        const priceMinor = isFreeBooking ? 0 : listPriceMinor;
+        const status = isFreeBooking ? 'CONFIRMED' : 'HOLD';
+
         const result = await client.query<ReservationRow>(
           `INSERT INTO reservations (
              parking_space_id, driver_id, start_at, end_at, reserved_range,
-             status, hold_expires_at, price_minor, idempotency_key
+             status, hold_expires_at, price_minor, is_free_booking,
+             list_price_minor, idempotency_key
            )
            VALUES ($1, $2, $3, $4, tstzrange($3, $4, '[)'),
-                   'HOLD', $5, $6, $7)
+                   $5, CASE WHEN $8 THEN NULL ELSE $6 END, $7, $8, $9, $10)
            RETURNING id, parking_space_id, driver_id, start_at, end_at,
-                     status, hold_expires_at, price_minor, created_at, updated_at`,
+                     status, hold_expires_at, price_minor, is_free_booking,
+                     list_price_minor, cancellation_refund_percent,
+                     cancellation_refund_amount_minor, cancelled_at,
+                     created_at, updated_at`,
           [
             input.spaceId,
             driver.sub,
             startAt,
             endAt,
+            status,
             holdExpiresAt,
             priceMinor,
+            isFreeBooking,
+            listPriceMinor,
             normalizedKey ?? null,
           ],
         );
@@ -130,7 +179,9 @@ export class ReservationsService {
     await this.expireStaleHolds();
     const result = await this.database.query<ReservationRow>(
       `SELECT id, parking_space_id, driver_id, start_at, end_at, status,
-              hold_expires_at, price_minor, created_at, updated_at
+              hold_expires_at, price_minor, is_free_booking, list_price_minor,
+              cancellation_refund_percent, cancellation_refund_amount_minor,
+              cancelled_at, created_at, updated_at
        FROM reservations
        WHERE driver_id = $1
        ORDER BY start_at DESC`,
@@ -142,23 +193,162 @@ export class ReservationsService {
 
   async cancel(id: string, actor: AuthenticatedUser) {
     await this.expireStaleHolds();
-    const result = await this.database.query<ReservationRow>(
-      `UPDATE reservations
-       SET status = 'CANCELLED', updated_at = now()
-       WHERE id = $1
-         AND ${actor.role === UserRole.ADMIN ? 'true' : 'driver_id = $2'}
-         AND status IN ('HOLD', 'CONFIRMED', 'ACTIVE')
-       RETURNING id, parking_space_id, driver_id, start_at, end_at,
-                 status, hold_expires_at, price_minor, created_at, updated_at`,
-      actor.role === UserRole.ADMIN ? [id] : [id, actor.sub],
-    );
-    const reservation = result.rows[0];
+    const context = await this.database.transaction(async (client) => {
+      const result = await client.query<CancellationRow>(
+        `SELECT r.id, r.parking_space_id, r.driver_id, r.start_at, r.end_at,
+                r.status, r.hold_expires_at, r.price_minor, r.is_free_booking,
+                r.list_price_minor, r.cancellation_refund_percent,
+                r.cancellation_refund_amount_minor, r.cancelled_at,
+                r.created_at, r.updated_at, s.currency_code,
+                p.id AS payment_id, p.provider_payment_id,
+                p.status AS payment_status, p.amount_minor AS paid_amount_minor
+         FROM reservations r
+         JOIN parking_spaces s ON s.id = r.parking_space_id
+         LEFT JOIN payments p ON p.reservation_id = r.id
+         WHERE r.id = $1
+           AND ${actor.role === UserRole.ADMIN ? 'true' : 'r.driver_id = $2'}
+         FOR UPDATE`,
+        actor.role === UserRole.ADMIN ? [id] : [id, actor.sub],
+      );
+      const reservation = result.rows[0];
 
-    if (!reservation) {
-      throw new NotFoundException('Cancellable reservation not found');
+      if (!reservation || !['HOLD', 'CONFIRMED', 'ACTIVE'].includes(reservation.status)) {
+        throw new NotFoundException('Cancellable reservation not found');
+      }
+
+      const minutesUntilStart =
+        (reservation.start_at.getTime() - Date.now()) / 60_000;
+      const refundPercent = cancellationRefundPercent(minutesUntilStart);
+      if (refundPercent === null) {
+        throw new ConflictException(
+          'Cancellation is not allowed less than one hour before the reservation starts',
+        );
+      }
+
+      if (reservation.payment_status === 'PROCESSING') {
+        throw new ConflictException(
+          'Cancellation is temporarily unavailable while payment is processing',
+        );
+      }
+
+      const refundAmount = reservation.paid_amount_minor
+        ? refundAmountMinor(reservation.paid_amount_minor, refundPercent)
+        : 0;
+      let refund: RefundRow | null = null;
+
+      if (reservation.payment_id && reservation.provider_payment_id && refundAmount > 0) {
+        const inserted = await client.query<RefundRow>(
+          `INSERT INTO payment_refunds (
+             reservation_id, payment_id, amount_minor, refund_percent, status
+           )
+           VALUES ($1, $2, $3, $4, 'PENDING')
+           ON CONFLICT (reservation_id) DO UPDATE
+             SET amount_minor = EXCLUDED.amount_minor,
+                 refund_percent = EXCLUDED.refund_percent,
+                 status = CASE
+                   WHEN payment_refunds.status = 'FAILED' THEN 'PENDING'
+                   ELSE payment_refunds.status
+                 END,
+                 failure_message = NULL,
+                 updated_at = now()
+           RETURNING id, provider_refund_id, amount_minor, refund_percent, status`,
+          [reservation.id, reservation.payment_id, refundAmount, refundPercent],
+        );
+        refund = inserted.rows[0] ?? null;
+        if (!refund) {
+          const existing = await client.query<RefundRow>(
+            `SELECT id, provider_refund_id, amount_minor, refund_percent, status
+             FROM payment_refunds WHERE reservation_id = $1`,
+            [reservation.id],
+          );
+          refund = existing.rows[0] ?? null;
+        }
+      }
+
+      return { reservation, refund, refundPercent, refundAmount };
+    });
+
+    let refundStatus: string | null = null;
+    if (context.refund && context.reservation.provider_payment_id) {
+      try {
+        const providerRefund = await this.payments.createRefund({
+          paymentIntentId: context.reservation.provider_payment_id,
+          amountMinor: context.refund.amount_minor,
+          reservationId: context.reservation.id,
+          idempotencyKey: `parkmate-refund-${context.reservation.id}-${context.refund.amount_minor}`,
+        });
+        refundStatus =
+          providerRefund.status === 'succeeded'
+            ? 'SUCCEEDED'
+            : providerRefund.status === 'pending'
+              ? 'PENDING'
+              : 'FAILED';
+
+        if (refundStatus === 'FAILED') {
+          throw new ConflictException('Stripe could not create the refund');
+        }
+
+        await this.database.transaction(async (client) => {
+          await client.query(
+            `UPDATE payment_refunds
+             SET provider_refund_id = $2, status = $3,
+                 failure_message = NULL,
+                 completed_at = CASE WHEN $3 = 'SUCCEEDED' THEN now() ELSE NULL END,
+                 updated_at = now()
+             WHERE id = $1`,
+            [context.refund!.id, providerRefund.id, refundStatus],
+          );
+          if (refundStatus === 'SUCCEEDED') {
+            await client.query(
+              `UPDATE payments SET status = CASE
+                 WHEN amount_minor = $2 THEN 'REFUNDED'::payment_status
+                 ELSE 'PARTIALLY_REFUNDED'::payment_status
+               END, updated_at = now()
+               WHERE id = $1`,
+              [context.reservation.payment_id, context.refund!.amount_minor],
+            );
+          }
+          await client.query(
+            `UPDATE reservations
+             SET status = 'CANCELLED', cancellation_refund_percent = $2,
+                 cancellation_refund_amount_minor = $3, cancelled_at = now(),
+                 updated_at = now()
+             WHERE id = $1`,
+            [context.reservation.id, context.refundPercent, context.refundAmount],
+          );
+        });
+      } catch (error) {
+        await this.database.query(
+          `UPDATE payment_refunds
+           SET status = 'FAILED', failure_message = $2, updated_at = now()
+           WHERE id = $1`,
+          [context.refund.id, error instanceof Error ? error.message : String(error)],
+        );
+        throw error;
+      }
+    } else {
+      await this.database.query(
+        `UPDATE reservations
+         SET status = 'CANCELLED', cancellation_refund_percent = $2,
+             cancellation_refund_amount_minor = $3, cancelled_at = now(),
+             updated_at = now()
+         WHERE id = $1`,
+        [context.reservation.id, context.refundPercent, context.refundAmount],
+      );
     }
 
-    return this.toReservation(reservation);
+    return this.toReservation(
+      {
+        ...context.reservation,
+        status: 'CANCELLED',
+        cancellation_refund_percent: context.refundPercent,
+        cancellation_refund_amount_minor: context.refundAmount,
+        cancelled_at: new Date(),
+        updated_at: new Date(),
+      },
+      context.reservation.currency_code,
+      refundStatus,
+    );
   }
 
   private async expireStaleHolds() {
@@ -172,7 +362,9 @@ export class ReservationsService {
   private async findByIdempotencyKey(driverId: string, idempotencyKey: string) {
     const result = await this.database.query<ReservationRow>(
       `SELECT id, parking_space_id, driver_id, start_at, end_at, status,
-              hold_expires_at, price_minor, created_at, updated_at
+              hold_expires_at, price_minor, is_free_booking, list_price_minor,
+              cancellation_refund_percent, cancellation_refund_amount_minor,
+              cancelled_at, created_at, updated_at
        FROM reservations
        WHERE driver_id = $1 AND idempotency_key = $2`,
       [driverId, idempotencyKey],
@@ -195,7 +387,11 @@ export class ReservationsService {
     }
   }
 
-  private toReservation(reservation: ReservationRow, currencyCode = 'EUR') {
+  private toReservation(
+    reservation: ReservationRow,
+    currencyCode = 'EUR',
+    refundStatus: string | null = null,
+  ) {
     return {
       id: reservation.id,
       spaceId: reservation.parking_space_id,
@@ -205,6 +401,12 @@ export class ReservationsService {
       status: reservation.status,
       holdExpiresAt: reservation.hold_expires_at,
       priceMinor: reservation.price_minor,
+      listPriceMinor: reservation.list_price_minor,
+      isFreeBooking: reservation.is_free_booking,
+      cancellationRefundPercent: reservation.cancellation_refund_percent,
+      cancellationRefundAmountMinor: reservation.cancellation_refund_amount_minor,
+      cancelledAt: reservation.cancelled_at,
+      refundStatus,
       currencyCode,
       createdAt: reservation.created_at,
       updatedAt: reservation.updated_at,
