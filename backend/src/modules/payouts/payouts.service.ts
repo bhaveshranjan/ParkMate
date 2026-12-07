@@ -39,6 +39,21 @@ export interface TransferResponse {
   providerTransferId: string | null;
 }
 
+export interface HostEarningsResponse {
+  summary: {
+    grossBookedMinor: number;
+    paidMinor: number;
+    pendingMinor: number;
+    failedMinor: number;
+    platformFeeMinor: number;
+  };
+  transfers: Array<TransferResponse & {
+    spaceName: string;
+    startAt: Date;
+    endAt: Date;
+  }>;
+}
+
 @Injectable()
 export class PayoutsService {
   private readonly logger = new Logger(PayoutsService.name);
@@ -119,6 +134,74 @@ export class PayoutsService {
     }
 
     return this.createTransfer(reservationId);
+  }
+
+  async listHostEarnings(actor: AuthenticatedUser): Promise<HostEarningsResponse> {
+    const scope = actor.role === 'ADMIN' ? '' : 'WHERE s.owner_id = $1';
+    const values = actor.role === 'ADMIN' ? [] : [actor.sub];
+    const summaryResult = await this.database.query<{
+      gross_booked_minor: number;
+      paid_minor: number;
+      pending_minor: number;
+      failed_minor: number;
+      platform_fee_minor: number;
+    }>(
+      `SELECT
+         COALESCE(SUM(r.list_price_minor) FILTER (
+           WHERE r.status IN ('CONFIRMED', 'ACTIVE', 'COMPLETED')
+         ), 0)::int AS gross_booked_minor,
+         COALESCE(SUM(pt.amount_minor) FILTER (WHERE pt.status = 'PAID'), 0)::int AS paid_minor,
+         COALESCE(SUM(pt.amount_minor) FILTER (WHERE pt.status = 'PENDING'), 0)::int AS pending_minor,
+         COALESCE(SUM(pt.amount_minor) FILTER (WHERE pt.status = 'FAILED'), 0)::int AS failed_minor,
+         COALESCE(SUM(pt.platform_fee_minor), 0)::int AS platform_fee_minor
+       FROM reservations r
+       JOIN parking_spaces s ON s.id = r.parking_space_id
+       LEFT JOIN payout_transfers pt ON pt.reservation_id = r.id
+       ${scope}`,
+      values,
+    );
+
+    const transferResult = await this.database.query<TransferRow & {
+      space_name: string;
+      start_at: Date;
+      end_at: Date;
+    }>(
+      `SELECT pt.id, pt.reservation_id, pt.host_id, pt.stripe_account_id,
+              pt.provider_transfer_id, pt.amount_minor, pt.platform_fee_minor,
+              pt.currency_code, pt.status, pt.failure_message, pt.paid_at,
+              s.name AS space_name, r.start_at, r.end_at
+       FROM payout_transfers pt
+       JOIN reservations r ON r.id = pt.reservation_id
+       JOIN parking_spaces s ON s.id = r.parking_space_id
+       ${scope}
+       ORDER BY pt.created_at DESC
+       LIMIT 100`,
+      values,
+    );
+
+    const summary = summaryResult.rows[0] ?? {
+      gross_booked_minor: 0,
+      paid_minor: 0,
+      pending_minor: 0,
+      failed_minor: 0,
+      platform_fee_minor: 0,
+    };
+
+    return {
+      summary: {
+        grossBookedMinor: summary.gross_booked_minor,
+        paidMinor: summary.paid_minor,
+        pendingMinor: summary.pending_minor,
+        failedMinor: summary.failed_minor,
+        platformFeeMinor: summary.platform_fee_minor,
+      },
+      transfers: transferResult.rows.map((transfer) => ({
+        ...this.toResponse(transfer),
+        spaceName: transfer.space_name,
+        startAt: transfer.start_at,
+        endAt: transfer.end_at,
+      })),
+    };
   }
 
   private async completeAndTransfer(reservationId: string) {

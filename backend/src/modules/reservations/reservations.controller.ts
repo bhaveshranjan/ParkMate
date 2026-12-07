@@ -9,7 +9,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../auth/auth.types.js';
+import { UserRole } from '../auth/auth.types.js';
+import { Roles } from '../auth/decorators/roles.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../auth/guards/roles.guard.js';
 import { CreateHoldDto } from './dto/create-hold.dto.js';
 import { ReservationsService } from './reservations.service.js';
 
@@ -30,6 +33,13 @@ export class ReservationsController {
   @Get('mine')
   listMine(@Req() request: AuthenticatedRequest) {
     return this.reservations.listMine(request.user);
+  }
+
+  @Get('host')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.HOST, UserRole.ADMIN)
+  listHostReservations(@Req() request: AuthenticatedRequest) {
+    return this.reservations.listHostReservations(request.user);
   }
 
   @Post(':reservationId/cancel')

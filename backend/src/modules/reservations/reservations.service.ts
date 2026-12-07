@@ -40,6 +40,15 @@ interface ReservationRow {
   cancelled_at: Date | null;
   created_at: Date;
   updated_at: Date;
+  currency_code?: string;
+  space_name?: string;
+  city?: string;
+  driver_display_name?: string;
+  driver_email?: string;
+  payment_status?: string | null;
+  payout_status?: string | null;
+  payout_amount_minor?: number | null;
+  refund_status?: string | null;
 }
 
 interface CancellationRow extends ReservationRow {
@@ -178,14 +187,44 @@ export class ReservationsService {
   async listMine(driver: AuthenticatedUser) {
     await this.expireStaleHolds();
     const result = await this.database.query<ReservationRow>(
-      `SELECT id, parking_space_id, driver_id, start_at, end_at, status,
-              hold_expires_at, price_minor, is_free_booking, list_price_minor,
-              cancellation_refund_percent, cancellation_refund_amount_minor,
-              cancelled_at, created_at, updated_at
-       FROM reservations
-       WHERE driver_id = $1
-       ORDER BY start_at DESC`,
+      `SELECT r.id, r.parking_space_id, r.driver_id, r.start_at, r.end_at, r.status,
+              r.hold_expires_at, r.price_minor, r.is_free_booking, r.list_price_minor,
+              r.cancellation_refund_percent, r.cancellation_refund_amount_minor,
+              r.cancelled_at, r.created_at, r.updated_at,
+              s.name AS space_name, s.city, s.currency_code,
+              p.status AS payment_status, pr.status AS refund_status
+       FROM reservations r
+       JOIN parking_spaces s ON s.id = r.parking_space_id
+       LEFT JOIN payments p ON p.reservation_id = r.id
+       LEFT JOIN payment_refunds pr ON pr.reservation_id = r.id
+       WHERE r.driver_id = $1
+       ORDER BY r.start_at DESC`,
       [driver.sub],
+    );
+
+    return result.rows.map((reservation) => this.toReservation(reservation));
+  }
+
+  async listHostReservations(actor: AuthenticatedUser) {
+    await this.expireStaleHolds();
+    const result = await this.database.query<ReservationRow>(
+      `SELECT r.id, r.parking_space_id, r.driver_id, r.start_at, r.end_at, r.status,
+              r.hold_expires_at, r.price_minor, r.is_free_booking, r.list_price_minor,
+              r.cancellation_refund_percent, r.cancellation_refund_amount_minor,
+              r.cancelled_at, r.created_at, r.updated_at,
+              s.name AS space_name, s.city, s.currency_code,
+              d.display_name AS driver_display_name, d.email AS driver_email,
+              p.status AS payment_status, pt.status AS payout_status,
+              pt.amount_minor AS payout_amount_minor, pr.status AS refund_status
+       FROM reservations r
+       JOIN parking_spaces s ON s.id = r.parking_space_id
+       JOIN users d ON d.id = r.driver_id
+       LEFT JOIN payments p ON p.reservation_id = r.id
+       LEFT JOIN payout_transfers pt ON pt.reservation_id = r.id
+       LEFT JOIN payment_refunds pr ON pr.reservation_id = r.id
+       WHERE ${actor.role === UserRole.ADMIN ? 'true' : 's.owner_id = $1'}
+       ORDER BY r.start_at DESC`,
+      actor.role === UserRole.ADMIN ? [] : [actor.sub],
     );
 
     return result.rows.map((reservation) => this.toReservation(reservation));
@@ -392,6 +431,17 @@ export class ReservationsService {
     currencyCode = 'EUR',
     refundStatus: string | null = null,
   ) {
+    const canCancel = ['HOLD', 'CONFIRMED', 'ACTIVE'].includes(reservation.status);
+    const previewPercent = canCancel
+      ? cancellationRefundPercent((reservation.start_at.getTime() - Date.now()) / 60_000)
+      : null;
+    const effectiveRefundPercent = reservation.cancellation_refund_percent ?? previewPercent;
+    const effectiveRefundAmount =
+      reservation.cancellation_refund_amount_minor ??
+      (effectiveRefundPercent === null
+        ? null
+        : refundAmountMinor(reservation.price_minor, effectiveRefundPercent));
+
     return {
       id: reservation.id,
       spaceId: reservation.parking_space_id,
@@ -403,11 +453,19 @@ export class ReservationsService {
       priceMinor: reservation.price_minor,
       listPriceMinor: reservation.list_price_minor,
       isFreeBooking: reservation.is_free_booking,
-      cancellationRefundPercent: reservation.cancellation_refund_percent,
-      cancellationRefundAmountMinor: reservation.cancellation_refund_amount_minor,
+      spaceName: reservation.space_name ?? null,
+      city: reservation.city ?? null,
+      driverName: reservation.driver_display_name ?? null,
+      driverEmail: reservation.driver_email ?? null,
+      paymentStatus: reservation.payment_status ?? null,
+      payoutStatus: reservation.payout_status ?? null,
+      payoutAmountMinor: reservation.payout_amount_minor ?? null,
+      cancellationAllowed: previewPercent !== null,
+      cancellationRefundPercent: effectiveRefundPercent,
+      cancellationRefundAmountMinor: effectiveRefundAmount,
       cancelledAt: reservation.cancelled_at,
-      refundStatus,
-      currencyCode,
+      refundStatus: refundStatus ?? reservation.refund_status ?? null,
+      currencyCode: reservation.currency_code ?? currencyCode,
       createdAt: reservation.created_at,
       updatedAt: reservation.updated_at,
     };
