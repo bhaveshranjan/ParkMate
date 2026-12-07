@@ -144,7 +144,8 @@ export class ReservationsService {
              list_price_minor, idempotency_key
            )
            VALUES ($1, $2, $3, $4, tstzrange($3, $4, '[)'),
-                   $5, CASE WHEN $8 THEN NULL ELSE $6 END, $7, $8, $9, $10)
+                   $5, CASE WHEN $8 THEN NULL::timestamptz ELSE $6::timestamptz END,
+                   $7, $8, $9, $10)
            RETURNING id, parking_space_id, driver_id, start_at, end_at,
                      status, hold_expires_at, price_minor, is_free_booking,
                      list_price_minor, cancellation_refund_percent,
@@ -246,7 +247,7 @@ export class ReservationsService {
          LEFT JOIN payments p ON p.reservation_id = r.id
          WHERE r.id = $1
            AND ${actor.role === UserRole.ADMIN ? 'true' : 'r.driver_id = $2'}
-         FOR UPDATE`,
+         FOR UPDATE OF r`,
         actor.role === UserRole.ADMIN ? [id] : [id, actor.sub],
       );
       const reservation = result.rows[0];
