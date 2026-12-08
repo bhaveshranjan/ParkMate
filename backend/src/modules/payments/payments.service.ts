@@ -149,10 +149,12 @@ export class PaymentsService {
       if (event.type.startsWith('transfer.')) {
         const transfer = event.data.object as Stripe.Transfer;
         const eventType = event.type as string;
-        const transferStatus =
-          eventType === 'transfer.paid' ? 'PAID' :
-          eventType === 'transfer.failed' || eventType === 'transfer.reversed' ? 'FAILED' :
-          'PENDING';
+        // A transfer is the platform-to-connected-account movement. Stripe
+        // emits transfer.created/updated, not transfer.paid/failed; a later
+        // transfer.reversed event is the failure state for this ledger.
+        const transferStatus = eventType === 'transfer.reversed' || transfer.reversed
+          ? 'FAILED'
+          : 'PAID';
         await client.query(
           `UPDATE payout_transfers
            SET provider_transfer_id = COALESCE(provider_transfer_id, $1),

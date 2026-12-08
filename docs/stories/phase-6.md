@@ -33,7 +33,7 @@ For local webhook testing, forward payment and transfer lifecycle events:
 
 ```bash
 stripe listen \
-  --events "payment_intent.succeeded,payment_intent.processing,payment_intent.payment_failed,payment_intent.canceled,payment_intent.requires_action,transfer.created,transfer.paid,transfer.failed,transfer.reversed" \
+  --events "payment_intent.succeeded,payment_intent.processing,payment_intent.payment_failed,payment_intent.canceled,payment_intent.requires_action,transfer.created,transfer.updated,transfer.reversed" \
   --forward-to localhost:3001/api/payments/webhooks/stripe
 ```
 
