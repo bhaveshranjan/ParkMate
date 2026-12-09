@@ -95,6 +95,22 @@ const spaceTypes: { value: SpaceType; label: string }[] = [
   { value: 'GARAGE', label: 'Garage' },
   { value: 'OTHER', label: 'Other' },
 ];
+const parkingProblems = [
+  'Going to your favorite restaurant, but there is nowhere to park?',
+  'Driving a cab all day and need a safe place to rest between rides?',
+  'Meeting friends somewhere, but every nearby parking spot is full?',
+  'Heading to a concert, stadium, or event and worried about parking?',
+  'Working in the city and tired of circling the block for a space?',
+  'Visiting someone in an apartment building with no guest parking?',
+  'Need parking for only 20 minutes instead of paying for a full day?',
+  'Running a quick errand but unable to find convenient parking?',
+  'Delivering food or packages and need a nearby place to stop safely?',
+  'Attending a meeting in an office area with limited parking?',
+  'Traveling to a new city and unsure where you can park?',
+  'Need a safe overnight parking spot while visiting someone?',
+  'Have an unused driveway or office parking space sitting empty all day?',
+  'Leaving work and want to earn from your unused parking space?',
+];
 
 const tomorrow = () => {
   const value = new Date();
@@ -229,7 +245,10 @@ export default function Home() {
     event.preventDefault();
     try {
       setLoading(true); setError('');
-      const response = await apiFetch<{ accessToken: string; user: User }>(`/auth/${authMode}`, { method: 'POST', body: JSON.stringify({ ...authForm, ...(authMode === 'register' ? { role: authRole } : {}) }) });
+      const payload = authMode === 'register'
+        ? { ...authForm, role: authRole }
+        : { email: authForm.email, password: authForm.password };
+      const response = await apiFetch<{ accessToken: string; user: User }>(`/auth/${authMode}`, { method: 'POST', body: JSON.stringify(payload) });
       window.localStorage.setItem('parkmate.accessToken', response.accessToken);
       setToken(response.accessToken); setUser(response.user); setMessage(`Welcome, ${response.user.displayName}.`);
       void loadAccountData(response.accessToken, response.user);
@@ -319,6 +338,15 @@ export default function Home() {
       <nav className={styles.navbar}><a className={styles.brand} href="#top"><span className={styles.brandMark}>P</span>parkmate</a><div className={styles.navLinks}><a href="#find">Find a space</a><a href="#host">List your space</a>{user ? <button className={styles.navButton} onClick={signOut}>Sign out</button> : <a href="#account">Sign in</a>}</div></nav>
       <section className={styles.hero} id="top"><div className={styles.heroCopy}><p className={styles.eyebrow}>Parking that fits your day</p><h1>Turn spare space into <em>easy arrivals.</em></h1><p className={styles.heroLead}>Find a trusted parking spot near home, work, or wherever the day takes you. Book only the minutes you need.</p><a className={styles.primaryButton} href="#find">Find a space</a></div><div className={styles.heroCard}><div className={styles.mapGrid} /><div className={`${styles.mapPin} ${styles.pinOne}`}>P</div><div className={`${styles.mapPin} ${styles.pinTwo}`}>P</div><div className={styles.mapCardLabel}><span className={styles.liveDot} /> Live availability</div></div></section>
       <section className={styles.trustRow}><div><strong>10 min</strong><span>shortest booking</span></div><div><strong>€5.00</strong><span>example hourly rate</span></div><div><strong>24/7</strong><span>spaces when you need them</span></div></section>
+
+      <section className={styles.problemSection} aria-labelledby="parking-problems-title">
+        <div className={styles.problemHeading}><div><p className={styles.eyebrow}>The parking problem</p><h2 id="parking-problems-title">Does this sound familiar?</h2></div><p>From a quick coffee stop to a full workday, parking problems show up when you least need them.</p></div>
+        <div className={styles.problemRail} aria-label="Common parking problems">
+          {parkingProblems.map((problem, index) => <article className={styles.problemSlide} key={problem}><span className={styles.problemNumber}>{String(index + 1).padStart(2, '0')}</span><h3>{problem}</h3><span className={styles.problemArrow}>↗</span></article>)}
+          <article className={`${styles.problemSlide} ${styles.solutionSlide}`}><span className={styles.problemNumber}>✦</span><p className={styles.eyebrow}>One simple solution</p><h3>Every parking problem has a place at ParkMate.</h3><a className={styles.solutionLink} href="#find">Find your space <span>↗</span></a></article>
+        </div>
+        <p className={styles.railHint}>Scroll to explore the problems <span>→</span></p>
+      </section>
 
       <section className={styles.section} id="find"><div className={styles.sectionHeading}><div><p className={styles.eyebrow}>For drivers</p><h2>Find your next spot</h2></div><p>Every listing shows the open intervals inside the host’s schedule, so short stays stay possible.</p></div><form className={styles.searchBar} onSubmit={searchSpaces}><label><span>Where</span><input value={city} onChange={(event) => setCity(event.target.value)} placeholder="City, neighbourhood, or postcode" /></label><label><span>Space type</span><select value={spaceType} onChange={(event) => setSpaceType(event.target.value as SpaceType | '')}><option value="">All spaces</option>{spaceTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label><button className={styles.darkButton} type="submit" disabled={loading}>{loading ? 'Searching…' : 'Search spaces'}</button></form>{error && <p className={styles.errorBanner}>{error}</p>}{message && <p className={styles.successBanner}>{message}</p>}
         <div className={styles.contentGrid}><div className={styles.listColumn}>{spaces.length ? spaces.map((space) => <article className={`${styles.spaceCard} ${selectedSpace?.id === space.id ? styles.selectedCard : ''}`} key={space.id}><div className={styles.spaceVisual}><span>{space.spaceType === 'APARTMENT' ? 'APT' : space.spaceType === 'OFFICE' ? 'OFF' : 'P'}</span><div className={styles.visualLines} /></div><div className={styles.spaceBody}><div className={styles.cardTopline}><span className={styles.tag}>{space.spaceType}</span><strong>{formatMoney(space.hourlyRateMinor)}<small>/hr</small></strong></div><h3>{space.name}</h3><p>{space.addressLine1}, {space.city}</p><button className={styles.textButton} onClick={() => loadAvailability(space)}>See availability <span>↗</span></button></div></article>) : <div className={styles.emptyState}><span className={styles.emptyIcon}>⌖</span><h3>No published spaces yet</h3><p>Be the first host in this area, or try clearing the filters.</p></div>}</div>
