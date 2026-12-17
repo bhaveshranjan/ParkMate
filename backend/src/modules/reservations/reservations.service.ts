@@ -429,7 +429,7 @@ export class ReservationsService {
 
   private toReservation(
     reservation: ReservationRow,
-    currencyCode = 'EUR',
+    currencyCode = 'INR',
     refundStatus: string | null = null,
   ) {
     const canCancel = ['HOLD', 'CONFIRMED', 'ACTIVE'].includes(reservation.status);

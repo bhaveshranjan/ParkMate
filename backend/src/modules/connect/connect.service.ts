@@ -43,8 +43,8 @@ export class ConnectService {
       const account = await this.stripe.createRecipient({
         email: row.email,
         displayName: row.display_name,
-        countryCode: process.env.CONNECT_DEFAULT_COUNTRY ?? 'DE',
-        currencyCode: process.env.CONNECT_DEFAULT_CURRENCY ?? 'eur',
+        countryCode: process.env.CONNECT_DEFAULT_COUNTRY ?? 'IN',
+        currencyCode: process.env.CONNECT_DEFAULT_CURRENCY ?? 'inr',
         userId: row.id,
       });
       accountId = account.id;
