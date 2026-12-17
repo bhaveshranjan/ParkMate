@@ -235,8 +235,8 @@ export class PaymentsService {
            SET status = CASE
              WHEN status = 'HOLD'
               AND (hold_expires_at IS NULL OR hold_expires_at > now())
-               THEN 'CONFIRMED'
-             ELSE 'PAYMENT_REVIEW'
+               THEN 'CONFIRMED'::reservation_status
+             ELSE 'PAYMENT_REVIEW'::reservation_status
            END,
            updated_at = now()
            WHERE id = $1 AND status IN ('HOLD', 'PAYMENT_REVIEW')`,
