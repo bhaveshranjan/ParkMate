@@ -9,7 +9,11 @@ export class DatabaseService implements OnModuleDestroy {
     connectionString:
       process.env.DATABASE_URL ??
       'postgresql://parkmate:parkmate_dev_password@localhost:5432/parkmate',
-    max: 10,
+    max: process.env.VERCEL ? 3 : 10,
+    connectionTimeoutMillis: 5000,
+    ssl: process.env.DATABASE_CA_CERT
+      ? { ca: process.env.DATABASE_CA_CERT, rejectUnauthorized: true }
+      : undefined,
   });
 
   query<T extends pg.QueryResultRow = pg.QueryResultRow>(

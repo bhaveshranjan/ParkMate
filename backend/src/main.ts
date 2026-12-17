@@ -9,7 +9,7 @@ async function bootstrap() {
     instrument: ObserveInstrument,
     rawBody: true,
   });
-  app.enableShutdownHooks();
+  if (!process.env.VERCEL) app.enableShutdownHooks();
   app.setGlobalPrefix('api');
   app.useGlobalPipes(
     new ValidationPipe({
@@ -23,4 +23,4 @@ async function bootstrap() {
   });
   await app.listen(environment.port);
 }
-await bootstrap();
+void bootstrap();
