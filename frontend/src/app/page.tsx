@@ -9,6 +9,15 @@ import {
 import { loadStripe } from '@stripe/stripe-js';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
+import {
+  bookingDays,
+  indiaTime,
+  optionsFor,
+  pageDays,
+  shiftDate,
+  toIso,
+  type Slot,
+} from '../lib/booking';
 import styles from './page.module.css';
 
 type Role = 'DRIVER' | 'HOST';
@@ -123,11 +132,15 @@ const parkingProblems = [
 ];
 
 const indiaZone = 'Asia/Kolkata';
-const indiaTime = (date: Date) =>
-  new Date(date.getTime() + 330 * 60000).toISOString();
-const today = () => indiaTime(new Date()).slice(0, 10);
-const toIso = (date: string, time: string) =>
-  new Date(`${date}T${time}:00+05:30`).toISOString();
+const today = () => indiaTime(Date.now()).slice(0, 10);
+const dayLabel = (date: string) =>
+  new Intl.DateTimeFormat('en-IN', {
+    timeZone: indiaZone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(toIso(date, '00:00')));
 const formatMoney = (minor: number, currency = 'INR') =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(
     minor / 100,
@@ -173,20 +186,27 @@ function PaymentPanel({
     if (!stripe || !elements) return;
     setBusy(true);
     setError('');
-    const result = await stripe.confirmPayment({
-      elements,
-      confirmParams: {
-        return_url: `${window.location.origin}/?payment=complete`,
-      },
-      redirect: 'if_required',
-    });
-    if (result.error)
-      setError(result.error.message ?? 'Payment could not be completed.');
-    else
-      onComplete(
-        'Payment submitted. Stripe will confirm the reservation through the webhook.',
+    try {
+      const result = await stripe.confirmPayment({
+        elements,
+        confirmParams: {
+          return_url: `${window.location.origin}/?payment=complete`,
+        },
+        redirect: 'if_required',
+      });
+      if (result.error)
+        setError(result.error.message ?? 'Payment could not be completed.');
+      else
+        onComplete(
+          'Payment submitted. Stripe will confirm the reservation through the webhook.',
+        );
+    } catch {
+      setError(
+        'Could not verify payment. Check My bookings before trying again.',
       );
-    setBusy(false);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -225,10 +245,21 @@ export default function Home() {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [selectedSpace, setSelectedSpace] = useState<Space | null>(null);
   const [availability, setAvailability] = useState<Availability | null>(null);
-  const [selectedInterval, setSelectedInterval] = useState<{
-    start: string;
-    end: string;
-  } | null>(null);
+  const [firstDay, setFirstDay] = useState('');
+  const [reservations, setReservations] = useState<Reservation[]>([]);
+  const [availabilityError, setAvailabilityError] = useState('');
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (!selectedSpace && !reservations.some((r) => r.status === 'HOLD'))
+      return;
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 1000);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', tick);
+    };
+  }, [selectedSpace, reservations]);
   const [city, setCity] = useState('');
   const [spaceType, setSpaceType] = useState<SpaceType | ''>('');
   const [date, setDate] = useState('');
@@ -250,7 +281,6 @@ export default function Home() {
     reservation: Reservation;
     payment: Payment;
   } | null>(null);
-  const [reservations, setReservations] = useState<Reservation[]>([]);
   const [hostReservations, setHostReservations] = useState<Reservation[]>([]);
   const [hostEarnings, setHostEarnings] = useState<HostEarnings | null>(null);
   const [connectStatus, setConnectStatus] = useState<ConnectStatus | null>(
@@ -265,16 +295,28 @@ export default function Home() {
   const endAt = startAt
     ? new Date(Date.parse(startAt) + duration * 60000).toISOString()
     : '';
-  const fits =
-    !!startAt &&
-    availability?.intervals.some(
-      (slot) => startAt >= slot.start && endAt <= slot.end,
+  const days = useMemo(
+    () =>
+      availability ? bookingDays(firstDay, availability.intervals, now) : [],
+    [firstDay, availability, now],
+  );
+  const slots = days.find((day) => day.date === date)?.slots ?? [];
+  const { slot, options } = optionsFor(slots, startAt);
+  const fits = options.includes(duration);
+  const hasDates = days.some((day) => day.slots.length);
+  function chooseSlot(interval: Slot) {
+    setDate(indiaTime(Date.parse(interval.start)).slice(0, 10));
+    setStartTime(indiaTime(Date.parse(interval.start)).slice(11, 16));
+    const choices = optionsFor([interval], interval.start).options;
+    setDuration((current) =>
+      choices.includes(current) ? current : choices[choices.length - 1],
     );
+  }
 
   function resetBooking() {
     availabilityRequest.current++;
     setSelectedSpace(null);
-    setSelectedInterval(null);
+    setAvailabilityError('');
     setAvailability(null);
     setDate('');
     setStartTime('09:00');
@@ -296,12 +338,21 @@ export default function Home() {
 
   useEffect(() => {
     const savedToken = window.localStorage.getItem('parkmate.accessToken');
+    if (
+      new URLSearchParams(window.location.search).get('payment') === 'complete'
+    ) {
+      window.history.replaceState(null, '', '/#reservations');
+    }
     if (savedToken) {
       apiFetch<User>('/auth/me', {}, savedToken)
         .then((currentUser) => {
           if (savedToken !== localStorage.getItem('parkmate.accessToken'))
             return;
           setUser(currentUser);
+          if (window.location.hash === '#reservations')
+            requestAnimationFrame(() =>
+              document.getElementById('reservations')?.scrollIntoView(),
+            );
           void loadAccountData(savedToken, currentUser);
           if (currentUser.role === 'HOST') void loadConnectStatus(savedToken);
         })
@@ -345,6 +396,7 @@ export default function Home() {
         activeToken,
       );
       if (activeToken !== localStorage.getItem('parkmate.accessToken')) return;
+      setNow(Date.now());
       setReservations(mine);
       if (currentUser.role === 'HOST' || currentUser.role === 'ADMIN') {
         const [ownedReservations, earnings] = await Promise.all([
@@ -386,38 +438,34 @@ export default function Home() {
     }
   }
 
-  async function loadAvailability(space: Space, nextDate = date) {
+  async function loadAvailability(space: Space, nextDate = today()) {
     const request = ++availabilityRequest.current;
     setSelectedSpace(space);
-    setSelectedInterval(null);
+    setAvailabilityError('');
+    setDate('');
+    setStartTime('');
+    setDuration(60);
     setAvailability(null);
     setError('');
     const resolvedDate = nextDate || today();
-    setDate(resolvedDate);
+    setFirstDay(resolvedDate);
     try {
       const from = toIso(resolvedDate, '00:00');
-      const to = new Date(Date.parse(from) + 86400000).toISOString();
+      const to = toIso(shiftDate(resolvedDate, pageDays), '00:00');
       const result = await apiFetch<Availability>(
         `/spaces/${space.id}/availability?${new URLSearchParams({ from, to })}`,
       );
       if (request !== availabilityRequest.current) return;
-      const earliest = Math.ceil(Date.now() / 60000) * 60000;
-      const intervals = result.intervals
-        .map((slot) => ({
-          ...slot,
-          start: new Date(
-            Math.max(earliest, Date.parse(slot.start)),
-          ).toISOString(),
-        }))
-        .filter((slot) => slot.start < slot.end);
-      setAvailability({ ...result, intervals });
-    } catch (cause) {
+      const current = Date.now();
+      const first = bookingDays(resolvedDate, result.intervals, current).find(
+        (day) => day.slots.length,
+      );
+      setNow(current);
+      setAvailability(result);
+      if (first) chooseSlot(first.slots[0]);
+    } catch {
       if (request === availabilityRequest.current)
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Could not load availability.',
-        );
+        setAvailabilityError('Could not load available times. Try again.');
     }
   }
 
@@ -439,7 +487,12 @@ export default function Home() {
       setToken(response.accessToken);
       setUser(response.user);
       setMessage(`Welcome, ${response.user.displayName}.`);
-      window.location.hash = response.user.role === 'HOST' ? 'host' : 'find';
+      window.location.hash =
+        response.user.role === 'HOST'
+          ? 'host'
+          : selectedSpace
+            ? 'booking'
+            : 'find';
       void loadAccountData(response.accessToken, response.user);
       if (response.user.role === 'HOST') {
         void loadConnectStatus(response.accessToken);
@@ -541,6 +594,38 @@ export default function Home() {
     }
   }
 
+  async function resumeCheckout(reservation: Reservation) {
+    if (!token || !user) return;
+    setLoading(true);
+    setError('');
+    try {
+      const payment = await apiFetch<Payment>(
+        `/reservations/${reservation.id}/payment-intent`,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': `payment-${reservation.id}` },
+        },
+        token,
+      );
+      if (payment.status === 'processing' || payment.status === 'succeeded') {
+        setMessage('Payment submitted. Check My bookings for confirmation.');
+      } else if (payment.clientSecret && payment.status !== 'canceled') {
+        setCheckout({ reservation, payment });
+      } else {
+        setError('Checkout is unavailable. Check your hold in My bookings.');
+      }
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Unable to start checkout. Retry from My bookings.',
+      );
+    } finally {
+      await loadAccountData(token, user);
+      setLoading(false);
+    }
+  }
+
   async function reserveSelected() {
     if (!token) {
       window.location.hash = 'account';
@@ -577,22 +662,26 @@ export default function Home() {
         if (user) await loadAccountData(token, user);
         return;
       }
-      const payment = await apiFetch<Payment>(
-        `/reservations/${reservation.id}/payment-intent`,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': `payment-${reservation.id}` },
-        },
-        token,
-      );
-      setCheckout({ reservation, payment });
-      setMessage('Your time is held for checkout.');
+      resetBooking();
+      window.location.hash = 'reservations';
+      await resumeCheckout(reservation);
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Could not create reservation.',
-      );
+      if (
+        cause instanceof Error &&
+        /not available|no longer available|start in the future/i.test(
+          cause.message,
+        )
+      ) {
+        await loadAvailability(selectedSpace, firstDay);
+        setError(
+          'That slot is no longer available. Review the refreshed times before reserving.',
+        );
+      } else
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : 'Could not create reservation.',
+        );
     } finally {
       setLoading(false);
     }
@@ -855,7 +944,12 @@ export default function Home() {
                     </p>
                     <button
                       className={styles.textButton}
-                      onClick={() => loadAvailability(space)}
+                      onClick={() => {
+                        void loadAvailability(space);
+                        document
+                          .getElementById('booking')
+                          ?.scrollIntoView({ block: 'nearest' });
+                      }}
                     >
                       See availability <span>↗</span>
                     </button>
@@ -872,7 +966,7 @@ export default function Home() {
               </div>
             )}
           </div>
-          <aside className={styles.bookingPanel}>
+          <aside id="booking" className={styles.bookingPanel}>
             {selectedSpace ? (
               <>
                 <div className={styles.panelHeader}>
@@ -891,112 +985,184 @@ export default function Home() {
                 <p className={styles.muted}>
                   {selectedSpace.city} · {selectedSpace.timezone}
                 </p>
-                <label className={styles.field}>
-                  <span>Date</span>
-                  <input
-                    type="date"
-                    min={today()}
-                    value={date}
-                    onChange={(event) => {
-                      setDate(event.target.value);
-                      loadAvailability(selectedSpace, event.target.value);
-                    }}
-                  />
-                </label>
-                <div className={styles.twoFields}>
-                  <label className={styles.field}>
-                    <span>Start (IST)</span>
-                    <input
-                      type="time"
-                      value={startTime}
-                      onChange={(event) => {
-                        setStartTime(event.target.value);
-                        setSelectedInterval(null);
-                      }}
-                    />
-                  </label>
-                  <label className={styles.field}>
-                    <span>Duration</span>
-                    <select
-                      value={duration}
-                      onChange={(event) =>
-                        setDuration(Number(event.target.value))
-                      }
-                    >
-                      <option value={10}>10 minutes</option>
-                      <option value={20}>20 minutes</option>
-                      <option value={30}>30 minutes</option>
-                      <option value={60}>1 hour</option>
-                      <option value={120}>2 hours</option>
-                      <option value={180}>3 hours</option>
-                    </select>
-                  </label>
-                </div>
-                {availability && (
-                  <div className={styles.intervals}>
-                    <span className={styles.label}>Open intervals</span>
-                    {availability.intervals.length ? (
-                      availability.intervals.map((interval) => (
-                        <button
-                          className={`${styles.interval} ${selectedInterval?.start === interval.start ? styles.activeInterval : ''}`}
-                          key={interval.start}
-                          onClick={() => {
-                            setSelectedInterval(interval);
-                            setStartTime(
-                              indiaTime(new Date(interval.start)).slice(11, 16),
-                            );
-                            const minutes =
-                              (Date.parse(interval.end) -
-                                Date.parse(interval.start)) /
-                              60000;
-                            if (duration > minutes)
-                              setDuration(
-                                [180, 120, 60, 30, 20, 10].find(
-                                  (value) => value <= minutes,
-                                ) ?? 10,
-                              );
-                          }}
-                        >
-                          {formatTime(interval.start)} –{' '}
-                          {formatTime(interval.end)}
-                        </button>
-                      ))
-                    ) : (
-                      <p className={styles.muted}>
-                        No open intervals for this date.
+                {availabilityError ? (
+                  <p role="alert">{availabilityError}</p>
+                ) : !availability ? (
+                  <p role="status">Finding the next available time…</p>
+                ) : (
+                  <>
+                    <label className={styles.field}>
+                      <span>Date · IST</span>
+                      <select
+                        value={date}
+                        disabled={!hasDates || loading}
+                        onChange={(event) => {
+                          const day = days.find(
+                            (item) => item.date === event.target.value,
+                          );
+                          if (day?.slots.length) chooseSlot(day.slots[0]);
+                        }}
+                      >
+                        {!date && <option value="">No available dates</option>}
+                        {days.map((day) => (
+                          <option
+                            key={day.date}
+                            disabled={!day.slots.length}
+                            value={day.date}
+                          >
+                            {dayLabel(day.date)}
+                            {day.slots.length
+                              ? ' · Available'
+                              : ' · Unavailable'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className={styles.dateNav}>
+                      <button
+                        disabled={loading || firstDay <= today()}
+                        onClick={() =>
+                          loadAvailability(
+                            selectedSpace,
+                            shiftDate(firstDay, -pageDays) < today()
+                              ? today()
+                              : shiftDate(firstDay, -pageDays),
+                          )
+                        }
+                      >
+                        ← Earlier
+                      </button>
+                      <button
+                        disabled={loading}
+                        onClick={() =>
+                          loadAvailability(
+                            selectedSpace,
+                            shiftDate(firstDay, pageDays),
+                          )
+                        }
+                      >
+                        Next 28 days →
+                      </button>
+                    </div>
+                    {!hasDates ? (
+                      <p role="status">
+                        No stays of at least 10 minutes from{' '}
+                        {dayLabel(firstDay)} through{' '}
+                        {dayLabel(shiftDate(firstDay, pageDays - 1))}. Try later
+                        dates or another space.
                       </p>
+                    ) : (
+                      <>
+                        <div className={styles.intervals}>
+                          <span className={styles.label}>
+                            Available times · IST
+                          </span>
+                          {slots.map((interval) => (
+                            <button
+                              key={interval.start}
+                              disabled={loading}
+                              aria-pressed={slot === interval}
+                              className={`${styles.interval} ${slot === interval ? styles.activeInterval : ''}`}
+                              onClick={() => chooseSlot(interval)}
+                            >
+                              {formatTime(interval.start)} –{' '}
+                              {formatTime(interval.end)}
+                            </button>
+                          ))}
+                        </div>
+                        <div className={styles.twoFields}>
+                          <label className={styles.field}>
+                            <span>Start (IST)</span>
+                            <input
+                              type="time"
+                              disabled={loading}
+                              value={startTime}
+                              onChange={(event) => {
+                                const time = event.target.value;
+                                setStartTime(time);
+                                if (!time) return;
+                                const valid = optionsFor(
+                                  slots,
+                                  toIso(date, time),
+                                ).options;
+                                if (valid.length && !valid.includes(duration))
+                                  setDuration(valid[valid.length - 1]);
+                              }}
+                            />
+                          </label>
+                          <label className={styles.field}>
+                            <span>Duration</span>
+                            <select
+                              disabled={loading || !options.length}
+                              value={options.length ? duration : ''}
+                              onChange={(event) =>
+                                setDuration(Number(event.target.value))
+                              }
+                            >
+                              {!options.length && (
+                                <option value="">No fit</option>
+                              )}
+                              {options.map((n) => (
+                                <option key={n} value={n}>
+                                  {n < 60
+                                    ? n + ' minutes'
+                                    : n === 60
+                                      ? '1 hour'
+                                      : n / 60 + ' hours'}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <p role="status" className={styles.muted}>
+                          {fits
+                            ? `Booking from ${formatTime(startAt)} to ${formatTime(endAt)} IST`
+                            : !slots.length
+                              ? 'No bookable times remain on this date. Choose another available date.'
+                              : startAt && Date.parse(startAt) <= now
+                                ? 'That start time has passed. Select an available time above.'
+                                : 'Select a time above or enter a start with at least 10 minutes free.'}
+                        </p>
+                        {fits && (
+                          <div className={styles.bookingTotal}>
+                            <span>Rate before offers</span>
+                            <strong>
+                              {formatMoney(
+                                Math.ceil(
+                                  (selectedSpace.hourlyRateMinor * duration) /
+                                    60,
+                                ),
+                              )}
+                            </strong>
+                            <p className={styles.helpText}>
+                              Your first 10 bookings are free.
+                            </p>
+                          </div>
+                        )}
+                        <button
+                          className={styles.primaryButtonWide}
+                          disabled={loading || !fits}
+                          onClick={reserveSelected}
+                        >
+                          {loading
+                            ? 'Preparing hold…'
+                            : user
+                              ? 'Reserve this space'
+                              : 'Sign in to reserve'}
+                        </button>
+                      </>
                     )}
-                  </div>
+                  </>
                 )}
-                {availability && !fits && (
-                  <p className={styles.muted}>
-                    Choose an open interval that fits your duration.
-                  </p>
+                {(availabilityError || availability) && (
+                  <button
+                    className={styles.refreshSlots}
+                    disabled={loading}
+                    onClick={() => loadAvailability(selectedSpace, firstDay)}
+                  >
+                    Refresh availability
+                  </button>
                 )}
-                <div className={styles.bookingTotal}>
-                  <span>Rate before offers</span>
-                  <strong>
-                    {formatMoney(
-                      Math.round(
-                        (selectedSpace.hourlyRateMinor * duration) / 60,
-                      ),
-                    )}
-                  </strong>
-                  <p className={styles.helpText}>
-                    Your first 10 bookings are free.
-                  </p>
-                </div>
-                <button
-                  className={styles.primaryButtonWide}
-                  disabled={loading || (!!user && !fits)}
-                  onClick={reserveSelected}
-                >
-                  {loading
-                    ? 'Preparing hold…'
-                    : user
-                      ? 'Reserve this space'
-                      : 'Sign in to reserve'}
-                </button>
               </>
             ) : (
               <div className={styles.placeholderPanel}>
@@ -1144,6 +1310,13 @@ export default function Home() {
             <div>
               <p className={styles.eyebrow}>Your bookings</p>
               <h2>Plans in one place</h2>
+              <button
+                className={styles.textButton}
+                disabled={loading}
+                onClick={() => token && void loadAccountData(token, user)}
+              >
+                Refresh bookings
+              </button>
             </div>
             <p>
               See every booking, its payment state, and the refund you would
@@ -1152,67 +1325,101 @@ export default function Home() {
           </div>
           {reservations.length ? (
             <div className={styles.reservationList}>
-              {reservations.map((reservation) => (
-                <article
-                  className={styles.reservationCard}
-                  key={reservation.id}
-                >
-                  <div>
-                    <span className={styles.tag}>{reservation.status}</span>
-                    <h3>{reservation.spaceName ?? 'Parking space'}</h3>
-                    <p>
-                      {reservation.city ?? 'Location pending'} ·{' '}
-                      {new Date(reservation.startAt).toLocaleString('en-IN', {
-                        timeZone: indiaZone,
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })}{' '}
-                      IST
-                    </p>
-                    <p className={styles.helpText}>
-                      {reservation.isFreeBooking
-                        ? 'Promotional booking · host payout is platform-funded'
-                        : `Paid ${formatMoney(reservation.priceMinor, reservation.currencyCode)}`}
-                    </p>
-                  </div>
-                  <div className={styles.reservationActions}>
-                    {reservation.cancellationAllowed ? (
-                      <>
-                        <strong>
-                          {reservation.cancellationRefundPercent}% refund
-                        </strong>
-                        <span className={styles.helpText}>
-                          {formatMoney(
-                            reservation.cancellationRefundAmountMinor ?? 0,
-                            reservation.currencyCode,
-                          )}{' '}
-                          if cancelled now
-                        </span>
-                        <button
-                          className={styles.outlineButton}
-                          disabled={loading}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                'Cancel this booking and release the parking space?',
-                              )
-                            )
-                              void cancelReservation(reservation);
-                          }}
-                        >
-                          Cancel booking
-                        </button>
-                      </>
-                    ) : (
-                      <span className={styles.helpText}>
-                        {reservation.status === 'CANCELLED'
-                          ? `Refund ${formatMoney(reservation.cancellationRefundAmountMinor ?? 0, reservation.currencyCode)}`
-                          : 'Cancellation unavailable'}
+              {reservations.map((reservation) => {
+                const hold = reservation.status === 'HOLD';
+                const expired =
+                  hold &&
+                  reservation.holdExpiresAt &&
+                  Date.parse(reservation.holdExpiresAt) <= now;
+                const pending = ['PROCESSING', 'SUCCEEDED'].includes(
+                  reservation.paymentStatus ?? '',
+                );
+                return (
+                  <article
+                    className={styles.reservationCard}
+                    key={reservation.id}
+                  >
+                    <div>
+                      <span className={styles.tag}>
+                        {expired ? 'EXPIRED' : reservation.status}
                       </span>
-                    )}
-                  </div>
-                </article>
-              ))}
+                      <h3>{reservation.spaceName ?? 'Parking space'}</h3>
+                      <p>
+                        {reservation.city ?? 'Location pending'} ·{' '}
+                        {new Date(reservation.startAt).toLocaleString('en-IN', {
+                          timeZone: indiaZone,
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}{' '}
+                        – {formatTime(reservation.endAt)} IST
+                      </p>
+                      <p className={styles.helpText}>
+                        {reservation.isFreeBooking
+                          ? 'Free booking'
+                          : `${reservation.paymentStatus || 'Unpaid'} · ${formatMoney(reservation.priceMinor, reservation.currencyCode)}`}
+                      </p>
+                    </div>
+                    <div className={styles.reservationActions}>
+                      {hold ? (
+                        expired ? (
+                          <span>Hold expired</span>
+                        ) : pending ? (
+                          <span>Awaiting confirmation</span>
+                        ) : (
+                          <>
+                            {reservation.holdExpiresAt && (
+                              <span>
+                                Held until{' '}
+                                {formatTime(reservation.holdExpiresAt)} IST
+                              </span>
+                            )}
+                            <button
+                              className={styles.outlineButton}
+                              disabled={loading}
+                              onClick={() => void resumeCheckout(reservation)}
+                            >
+                              Resume checkout
+                            </button>
+                          </>
+                        )
+                      ) : reservation.cancellationAllowed ? (
+                        <>
+                          <strong>
+                            {reservation.cancellationRefundPercent}% refund
+                          </strong>
+                          <span className={styles.helpText}>
+                            {formatMoney(
+                              reservation.cancellationRefundAmountMinor ?? 0,
+                              reservation.currencyCode,
+                            )}{' '}
+                            if cancelled now
+                          </span>
+                          <button
+                            className={styles.outlineButton}
+                            disabled={loading}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  'Cancel this booking and release the parking space?',
+                                )
+                              )
+                                void cancelReservation(reservation);
+                            }}
+                          >
+                            Cancel booking
+                          </button>
+                        </>
+                      ) : (
+                        <span className={styles.helpText}>
+                          {reservation.status === 'CANCELLED'
+                            ? `Refund ${formatMoney(reservation.cancellationRefundAmountMinor ?? 0, reservation.currencyCode)}`
+                            : 'Cancellation unavailable'}
+                        </span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className={styles.emptyState}>
@@ -1596,7 +1803,13 @@ export default function Home() {
               </div>
               <button
                 className={styles.closeButton}
-                onClick={() => setCheckout(null)}
+                onClick={() => {
+                  setCheckout(null);
+                  window.location.hash = 'reservations';
+                  setMessage(
+                    'Your hold is listed in My bookings until it expires.',
+                  );
+                }}
                 aria-label="Close"
               >
                 ×

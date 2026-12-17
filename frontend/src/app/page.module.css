@@ -20,3 +20,12 @@
 .toast button { color:inherit; background:transparent; border:none; cursor:pointer; font-size:24px; min-width:36px; min-height:36px }
 .bookingPanel option { color:#172e23; background:white }
 .field input:focus-visible,.field select:focus-visible,.field textarea:focus-visible { outline:2px solid #619c78; outline-offset:2px }
+.dateNav { display:flex; justify-content:space-between; gap:12px }
+.dateNav button,.refreshSlots { background:none; border:none; font:inherit; font-size:13px; color:#d7f5d8; cursor:pointer; padding:12px 0; text-decoration:underline; text-underline-offset:4px }
+.bookingPanel button:disabled { opacity:.52; cursor:not-allowed }
+.bookingPanel .intervals { margin-top:6px }
+.bookingPanel [role=status] { font-size:14px; margin:14px 0; line-height:1.5 }
+.bookingPanel .helpText { color:#daf1df }
+.bookingPanel .twoFields { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.bookingPanel .field select { text-overflow:ellipsis }
+
