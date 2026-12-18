@@ -152,7 +152,7 @@ export class PaymentsService {
         // A transfer is the platform-to-connected-account movement. Stripe
         // emits transfer.created/updated, not transfer.paid/failed; a later
         // transfer.reversed event is the failure state for this ledger.
-        const transferStatus = eventType === 'transfer.reversed' || transfer.reversed
+        const transferStatus = eventType === 'transfer.reversed' || transfer.reversed || transfer.amount_reversed > 0
           ? 'FAILED'
           : 'PAID';
         await client.query(
@@ -162,8 +162,13 @@ export class PaymentsService {
                failure_message = CASE WHEN $2 = 'FAILED' THEN $3 ELSE NULL END,
                paid_at = CASE WHEN $2 = 'PAID' THEN now() ELSE NULL END,
                updated_at = now()
-           WHERE provider_transfer_id = $1 OR reservation_id = $4`,
-          [transfer.id, transferStatus, eventType, transfer.metadata?.reservationId ?? null],
+           WHERE (provider_transfer_id = $1 OR
+                (provider_transfer_id IS NULL AND reservation_id::text = $4))
+              AND stripe_account_id = $5 AND amount_minor = $6 AND lower(currency_code) = $7
+              AND (failure_message IS DISTINCT FROM 'transfer.reversed' OR $2 = 'FAILED')`,
+          [transfer.id, transferStatus, transferStatus === 'FAILED' ? 'transfer.reversed' : eventType,
+            transfer.metadata?.reservationId ?? null, typeof transfer.destination === 'string' ? transfer.destination : transfer.destination?.id,
+            transfer.amount, transfer.currency],
         );
         return { received: true };
       }

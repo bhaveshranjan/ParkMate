@@ -62,6 +62,7 @@ type Reservation = {
   isFreeBooking: boolean;
   paymentStatus?: string | null;
   payoutStatus?: string | null;
+  payoutRetryable?: boolean;
   payoutAmountMinor?: number | null;
   cancellationAllowed: boolean;
   cancellationRefundPercent: number | null;
@@ -78,6 +79,7 @@ type Payment = {
 type HostEarnings = {
   summary: {
     grossBookedMinor: number;
+    awaitingReleaseMinor: number;
     paidMinor: number;
     pendingMinor: number;
     failedMinor: number;
@@ -250,7 +252,11 @@ export default function Home() {
   const [availabilityError, setAvailabilityError] = useState('');
   const [now, setNow] = useState(0);
   useEffect(() => {
-    if (!selectedSpace && !reservations.some((r) => r.status === 'HOLD'))
+    if (
+      !selectedSpace &&
+      user?.role !== 'HOST' &&
+      !reservations.some((r) => r.status === 'HOLD')
+    )
       return;
     const tick = () => setNow(Date.now());
     const timer = window.setInterval(tick, 1000);
@@ -259,7 +265,7 @@ export default function Home() {
       window.clearInterval(timer);
       window.removeEventListener('focus', tick);
     };
-  }, [selectedSpace, reservations]);
+  }, [selectedSpace, reservations, user]);
   const [city, setCity] = useState('');
   const [spaceType, setSpaceType] = useState<SpaceType | ''>('');
   const [date, setDate] = useState('');
@@ -349,6 +355,10 @@ export default function Home() {
           if (savedToken !== localStorage.getItem('parkmate.accessToken'))
             return;
           setUser(currentUser);
+          if (window.location.hash === '#payouts')
+            requestAnimationFrame(() =>
+              document.getElementById('payouts')?.scrollIntoView(),
+            );
           if (window.location.hash === '#reservations')
             requestAnimationFrame(() =>
               document.getElementById('reservations')?.scrollIntoView(),
@@ -548,6 +558,35 @@ export default function Home() {
           : 'Could not cancel this reservation.',
       );
     } finally {
+      setLoading(false);
+    }
+  }
+
+  async function releaseHostBooking(booking: Reservation) {
+    if (!token || !user) return;
+    setLoading(true);
+    setError('');
+    try {
+      const action =
+        booking.status === 'COMPLETED' ? 'payout/retry' : 'complete';
+      const transfer = await apiFetch<{ status: string }>(
+        `/reservations/${booking.id}/${action}`,
+        { method: 'POST' },
+        token,
+      );
+      setMessage(
+        transfer.status === 'PAID'
+          ? 'Transferred to your Stripe balance.'
+          : transfer.status === 'FAILED'
+            ? 'Transfer needs review. Contact ParkMate support.'
+            : 'Transfer pending verification.',
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'Could not release earnings.',
+      );
+    } finally {
+      await loadAccountData(token, user);
       setLoading(false);
     }
   }
@@ -772,7 +811,10 @@ export default function Home() {
               List your space
             </a>
           ) : user.role === 'HOST' ? (
-            <a href="#host">List your space</a>
+            <>
+              <a href="#host">List your space</a>
+              <a href="#host-activity">Earnings</a>
+            </>
           ) : (
             <a href="#reservations">My bookings</a>
           )}
@@ -1437,10 +1479,22 @@ export default function Home() {
             <div>
               <p className={styles.eyebrow}>Host activity</p>
               <h2>Bookings and earnings</h2>
+              <button
+                className={styles.textButton}
+                disabled={loading}
+                onClick={() => {
+                  if (token) {
+                    void loadAccountData(token, user);
+                    if (user.role === 'HOST') void loadConnectStatus(token);
+                  }
+                }}
+              >
+                Refresh earnings
+              </button>
             </div>
             <p>
-              These totals come from ParkMate’s recorded reservations and
-              transfer webhooks.
+              After parking ends, verified hosts can request a transfer to their
+              Stripe balance. Bank deposits follow Stripe’s payout schedule.
             </p>
           </div>
           {hostEarnings && (
@@ -1452,13 +1506,13 @@ export default function Home() {
                 </strong>
               </div>
               <div>
-                <span>Paid to host</span>
+                <span>Transferred to Stripe</span>
                 <strong>{formatMoney(hostEarnings.summary.paidMinor)}</strong>
               </div>
               <div>
-                <span>Pending transfers</span>
+                <span>Awaiting release (gross)</span>
                 <strong>
-                  {formatMoney(hostEarnings.summary.pendingMinor)}
+                  {formatMoney(hostEarnings.summary.awaitingReleaseMinor)}
                 </strong>
               </div>
               <div>
@@ -1467,47 +1521,100 @@ export default function Home() {
               </div>
             </div>
           )}
+          {hostEarnings && (
+            <p className={styles.helpText}>
+              Pending transfers {formatMoney(hostEarnings.summary.pendingMinor)}{' '}
+              · Platform fees{' '}
+              {formatMoney(hostEarnings.summary.platformFeeMinor)}
+            </p>
+          )}
           {hostReservations.length ? (
             <div className={styles.reservationList}>
-              {hostReservations.map((reservation) => (
-                <article
-                  className={styles.reservationCard}
-                  key={`host-${reservation.id}`}
-                >
-                  <div>
-                    <span className={styles.tag}>{reservation.status}</span>
-                    <h3>{reservation.spaceName ?? 'Parking space'}</h3>
-                    <p>
-                      {reservation.driverName ??
-                        reservation.driverEmail ??
-                        'Driver'}{' '}
-                      ·{' '}
-                      {new Date(reservation.startAt).toLocaleString('en-IN', {
-                        timeZone: indiaZone,
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })}{' '}
-                      IST
-                    </p>
-                    <p className={styles.helpText}>
-                      {reservation.paymentStatus ?? 'No payment required'} ·{' '}
-                      {reservation.payoutStatus
-                        ? `payout ${reservation.payoutStatus.toLowerCase()}`
-                        : 'payout pending session completion'}
-                    </p>
-                  </div>
-                  <div className={styles.reservationActions}>
-                    <strong>
-                      {formatMoney(
-                        reservation.payoutAmountMinor ??
-                          reservation.listPriceMinor,
-                        reservation.currencyCode,
-                      )}
-                    </strong>
-                    <span className={styles.helpText}>host amount</span>
-                  </div>
-                </article>
-              ))}
+              {hostReservations.map((reservation) => {
+                const completed = reservation.status === 'COMPLETED';
+                const eligible =
+                  completed ||
+                  ['CONFIRMED', 'ACTIVE'].includes(reservation.status);
+                const ended = now >= Date.parse(reservation.endAt);
+                const payout = reservation.payoutStatus;
+                const canRelease =
+                  eligible &&
+                  ended &&
+                  (!payout || reservation.payoutRetryable) &&
+                  reservation.listPriceMinor > 0;
+                return (
+                  <article
+                    className={styles.reservationCard}
+                    key={`host-${reservation.id}`}
+                  >
+                    <div>
+                      <span className={styles.tag}>{reservation.status}</span>
+                      <h3>{reservation.spaceName ?? 'Parking space'}</h3>
+                      <p>
+                        {reservation.driverName ??
+                          reservation.driverEmail ??
+                          'Driver'}{' '}
+                        ·{' '}
+                        {new Date(reservation.startAt).toLocaleString('en-IN', {
+                          timeZone: indiaZone,
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}{' '}
+                        IST
+                      </p>
+                      <p className={styles.helpText}>
+                        Ends {formatTime(reservation.endAt)} IST ·{' '}
+                        {reservation.isFreeBooking
+                          ? 'Platform-funded'
+                          : (reservation.paymentStatus ?? 'Unpaid')}
+                      </p>
+                      <p className={styles.helpText}>
+                        {payout === 'PAID'
+                          ? 'Transferred to Stripe'
+                          : payout === 'FAILED'
+                            ? reservation.payoutRetryable
+                              ? 'Waiting for platform funds'
+                              : 'Transfer failed or reversed · contact support'
+                            : payout === 'PENDING'
+                              ? 'Transfer pending'
+                              : !eligible
+                                ? 'No transfer due'
+                                : !ended
+                                  ? 'Available after parking ends'
+                                  : !connectStatus?.readyForTransfers
+                                    ? 'Waiting for payout setup'
+                                    : 'Ready for release'}
+                      </p>
+                    </div>
+                    <div className={styles.reservationActions}>
+                      <strong>
+                        {formatMoney(
+                          reservation.payoutAmountMinor ??
+                            (eligible ? reservation.listPriceMinor : 0),
+                          reservation.currencyCode,
+                        )}
+                      </strong>
+                      <span className={styles.helpText}>
+                        {payout ? 'Transfer amount' : 'Before fees'}
+                      </span>
+                      {canRelease &&
+                        (!connectStatus?.readyForTransfers ? (
+                          <a href="#payouts">Set up payouts</a>
+                        ) : (
+                          <button
+                            className={styles.outlineButton}
+                            disabled={loading}
+                            onClick={() => releaseHostBooking(reservation)}
+                          >
+                            {reservation.payoutRetryable
+                              ? 'Retry transfer'
+                              : 'Request transfer'}
+                          </button>
+                        ))}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className={styles.emptyState}>
@@ -1738,7 +1845,7 @@ export default function Home() {
           <div className={styles.connectCard}>
             <div>
               <p className={styles.eyebrow}>Host payouts</p>
-              <h2>Get paid for every booking</h2>
+              <h2>Receive your earnings</h2>
               <p>
                 Stripe verifies your identity and payout details before ParkMate
                 can route booking proceeds to you.
@@ -1755,9 +1862,11 @@ export default function Home() {
                     : 'Setup required'}
               </span>
               <p>
-                {connectStatus?.requirementsDue?.length
-                  ? `${connectStatus.requirementsDue.length} verification item(s) still due.`
-                  : 'Complete Stripe onboarding to unlock transfers and payouts.'}
+                {connectStatus?.readyForTransfers
+                  ? 'Your account can receive transfers. Check Stripe for bank payout details.'
+                  : connectStatus?.requirementsDue?.length
+                    ? `${connectStatus.requirementsDue.length} verification item(s) still due.`
+                    : 'Complete Stripe onboarding to unlock transfers and payouts.'}
               </p>
               <div className={styles.connectActions}>
                 <button
@@ -1767,9 +1876,11 @@ export default function Home() {
                 >
                   {connectLoading
                     ? 'Opening…'
-                    : connectStatus?.accountId
-                      ? 'Continue verification'
-                      : 'Start payout setup'}
+                    : connectStatus?.readyForTransfers
+                      ? 'Manage verification'
+                      : connectStatus?.accountId
+                        ? 'Continue verification'
+                        : 'Start payout setup'}
                 </button>
                 {connectStatus?.accountId && (
                   <button

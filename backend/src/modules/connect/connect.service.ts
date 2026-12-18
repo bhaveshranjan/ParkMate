@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DatabaseService } from '../../database/database.service.js';
 import { AuthenticatedUser } from '../auth/auth.types.js';
 import { StripeConnectGateway } from './stripe-connect.gateway.js';
@@ -36,7 +36,7 @@ export class ConnectService {
     host: AuthenticatedUser,
   ): Promise<ConnectStatusResponse & { url: string }> {
     const row = await this.getHost(host.sub);
-    const existingAccount = Boolean(row.stripe_connect_account_id);
+    const existingAccount = row.stripe_connect_status === 'READY';
     let accountId = row.stripe_connect_account_id;
 
     if (!accountId) {
@@ -46,6 +46,11 @@ export class ConnectService {
         countryCode: process.env.CONNECT_DEFAULT_COUNTRY ?? 'IN',
         currencyCode: process.env.CONNECT_DEFAULT_CURRENCY ?? 'inr',
         userId: row.id,
+      }).catch((err: unknown) => {
+        if ((err as {code?:string})?.code === 'non_connect_platform_accounts_v2_access_blocked') {
+          throw new ServiceUnavailableException('ParkMate must enable Stripe Connect before hosts can set up payouts. Your bookings are saved.');
+        }
+        throw new ServiceUnavailableException('Stripe onboarding is unavailable. Please try again later.');
       });
       accountId = account.id;
       await this.database.query(
@@ -82,7 +87,7 @@ export class ConnectService {
     return { url: link.url };
   }
 
-  async getStatus(host: AuthenticatedUser): Promise<ConnectStatusResponse> {
+  async getStatus(host: Pick<AuthenticatedUser, 'sub'>): Promise<ConnectStatusResponse> {
     const row = await this.getHost(host.sub);
     if (!row.stripe_connect_account_id) {
       return this.toStatus(row);

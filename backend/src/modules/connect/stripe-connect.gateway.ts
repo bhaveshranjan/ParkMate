@@ -63,7 +63,7 @@ export class StripeConnectGateway {
         parkmateUserId: input.userId,
       },
       include: ['configuration.recipient', 'requirements'],
-    });
+    }, { idempotencyKey: `parkmate-host-${input.userId}` });
   }
 
   async createOnboardingLink(

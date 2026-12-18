@@ -1,4 +1,13 @@
-import { Controller, Param, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Headers,
+  UnauthorizedException,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { UserRole } from '../auth/auth.types.js';
 import type { AuthenticatedRequest } from '../auth/auth.types.js';
@@ -26,5 +35,18 @@ export class PayoutsController {
     @Req() request: AuthenticatedRequest,
   ): Promise<TransferResponse> {
     return this.payouts.retryTransfer(reservationId, request.user);
+  }
+}
+
+@Controller('jobs')
+export class PayoutJobController {
+  constructor(private readonly payouts: PayoutsService) {}
+
+  @Get('host-transfers')
+  run(@Headers('authorization') authorization?: string) {
+    const secret = process.env.CRON_SECRET;
+    if (!secret || authorization !== `Bearer ${secret}`)
+      throw new UnauthorizedException();
+    return this.payouts.releaseDueTransfers();
   }
 }

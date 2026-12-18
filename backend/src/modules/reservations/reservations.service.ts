@@ -19,6 +19,7 @@ const holdDurationMs = 10 * 60 * 1000;
 
 interface SpaceRow {
   id: string;
+  owner_id: string;
   hourly_rate_minor: number;
   currency_code: string;
   status: 'DRAFT' | 'PUBLISHED' | 'SUSPENDED' | 'ARCHIVED';
@@ -47,6 +48,7 @@ interface ReservationRow {
   driver_email?: string;
   payment_status?: string | null;
   payout_status?: string | null;
+  payout_retryable?: boolean;
   payout_amount_minor?: number | null;
   refund_status?: string | null;
 }
@@ -95,13 +97,16 @@ export class ReservationsService {
     await this.expireStaleHolds();
 
     const spaceResult = await this.database.query<SpaceRow>(
-      `SELECT id, hourly_rate_minor, currency_code, status
+      `SELECT id, owner_id, hourly_rate_minor, currency_code, status
        FROM parking_spaces
        WHERE id = $1`,
       [input.spaceId],
     );
     const space = spaceResult.rows[0];
 
+    if (space?.owner_id === driver.sub) {
+      throw new BadRequestException('You cannot book your own parking space');
+    }
     if (!space || space.status !== 'PUBLISHED') {
       throw new NotFoundException('Published parking space not found');
     }
@@ -216,6 +221,8 @@ export class ReservationsService {
               s.name AS space_name, s.city, s.currency_code,
               d.display_name AS driver_display_name, d.email AS driver_email,
               p.status AS payment_status, pt.status AS payout_status,
+              (pt.status = 'FAILED' AND pt.provider_transfer_id IS NULL
+               AND pt.failure_message = 'insufficient_balance') AS payout_retryable,
               pt.amount_minor AS payout_amount_minor, pr.status AS refund_status
        FROM reservations r
        JOIN parking_spaces s ON s.id = r.parking_space_id
@@ -460,6 +467,7 @@ export class ReservationsService {
       driverEmail: reservation.driver_email ?? null,
       paymentStatus: reservation.payment_status ?? null,
       payoutStatus: reservation.payout_status ?? null,
+      payoutRetryable: reservation.payout_retryable ?? false,
       payoutAmountMinor: reservation.payout_amount_minor ?? null,
       cancellationAllowed: previewPercent !== null,
       cancellationRefundPercent: effectiveRefundPercent,

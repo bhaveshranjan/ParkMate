@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { ConnectService } from '../connect/connect.service.js';
 import { Interval } from '@nestjs/schedule';
 import { DatabaseService } from '../../database/database.service.js';
 import { AuthenticatedUser } from '../auth/auth.types.js';
@@ -42,6 +43,7 @@ export interface TransferResponse {
 export interface HostEarningsResponse {
   summary: {
     grossBookedMinor: number;
+    awaitingReleaseMinor: number;
     paidMinor: number;
     pendingMinor: number;
     failedMinor: number;
@@ -61,40 +63,49 @@ export class PayoutsService {
   constructor(
     private readonly database: DatabaseService,
     private readonly stripe: StripeConnectGateway,
+    private readonly connect: ConnectService,
   ) {}
 
   @Interval(60_000)
-  async releaseDueTransfers() {
-    const due = await this.database.query<DueReservationRow>(
-      `SELECT id, end_at
-       FROM reservations
-       WHERE status = 'CONFIRMED' AND end_at <= now()
-       UNION
-       SELECT p.reservation_id AS id, r.end_at
-       FROM payout_transfers p
-       JOIN reservations r ON r.id = p.reservation_id
-       WHERE p.status = 'FAILED'
-       ORDER BY end_at
-       LIMIT 50`,
-    );
+  async runLocalSchedule() {
+    if (!process.env.VERCEL && process.env.STRIPE_SECRET_KEY?.includes('_test_')) {
+      await this.releaseDueTransfers();
+    }
+  }
 
+  async releaseDueTransfers() {
+    await this.database.query(
+      `UPDATE reservations SET status = 'COMPLETED', updated_at = now()
+       WHERE status IN ('CONFIRMED','ACTIVE') AND end_at <= now()`,
+    );
+    const due = await this.database.query<DueReservationRow>(
+      `SELECT r.id, r.end_at FROM reservations r
+       JOIN parking_spaces s ON s.id = r.parking_space_id
+       JOIN users u ON u.id = s.owner_id
+       LEFT JOIN payout_transfers pt ON pt.reservation_id = r.id
+       LEFT JOIN payments p ON p.reservation_id = r.id
+       WHERE r.status = 'COMPLETED' AND r.end_at <= now()
+         AND u.stripe_connect_account_id IS NOT NULL AND u.account_status = 'ACTIVE'
+         AND s.owner_id <> r.driver_id AND r.list_price_minor > 0
+         AND (r.is_free_booking OR p.status = 'SUCCEEDED')
+         AND (pt.id IS NULL OR (pt.status = 'FAILED' AND pt.provider_transfer_id IS NULL
+              AND pt.failure_message = 'insufficient_balance'))
+       ORDER BY r.updated_at, r.id LIMIT 50`,
+    );
+    let released = 0;
     for (const reservation of due.rows) {
       try {
-        const current = await this.database.query<{ status: string }>(
-          'SELECT status FROM reservations WHERE id = $1',
+        const result = await this.createTransfer(reservation.id);
+        if (result.status === 'PAID') released++;
+      } catch {
+        this.logger.warn(`Host transfer deferred for reservation ${reservation.id}`);
+        await this.database.query(
+          "UPDATE reservations SET updated_at = now() WHERE id = $1 AND status = 'COMPLETED'",
           [reservation.id],
-        );
-        if (current.rows[0]?.status === 'CONFIRMED') {
-          await this.completeAndTransfer(reservation.id);
-        } else {
-          await this.createTransfer(reservation.id);
-        }
-      } catch (error) {
-        this.logger.error(
-          `Unable to release transfer for reservation ${reservation.id}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
+    return { checked: due.rows.length, released };
   }
 
   async completeReservation(reservationId: string, actor: AuthenticatedUser) {
@@ -104,7 +115,7 @@ export class PayoutsService {
        FROM parking_spaces s
        WHERE r.id = $1
          AND r.parking_space_id = s.id
-         AND r.status = 'CONFIRMED'
+         AND r.status IN ('CONFIRMED','ACTIVE')
          AND r.end_at <= now()
          AND ($2 = 'ADMIN' OR ($2 = 'HOST' AND s.owner_id = $3))
        RETURNING r.id`,
@@ -141,6 +152,7 @@ export class PayoutsService {
     const values = actor.role === 'ADMIN' ? [] : [actor.sub];
     const summaryResult = await this.database.query<{
       gross_booked_minor: number;
+      awaiting_release_minor: number;
       paid_minor: number;
       pending_minor: number;
       failed_minor: number;
@@ -150,6 +162,9 @@ export class PayoutsService {
          COALESCE(SUM(r.list_price_minor) FILTER (
            WHERE r.status IN ('CONFIRMED', 'ACTIVE', 'COMPLETED')
          ), 0)::int AS gross_booked_minor,
+         COALESCE(SUM(r.list_price_minor) FILTER (
+           WHERE r.status IN ('CONFIRMED', 'ACTIVE','COMPLETED') AND pt.id IS NULL
+         ),0)::int AS awaiting_release_minor,
          COALESCE(SUM(pt.amount_minor) FILTER (WHERE pt.status = 'PAID'), 0)::int AS paid_minor,
          COALESCE(SUM(pt.amount_minor) FILTER (WHERE pt.status = 'PENDING'), 0)::int AS pending_minor,
          COALESCE(SUM(pt.amount_minor) FILTER (WHERE pt.status = 'FAILED'), 0)::int AS failed_minor,
@@ -181,6 +196,7 @@ export class PayoutsService {
 
     const summary = summaryResult.rows[0] ?? {
       gross_booked_minor: 0,
+      awaiting_release_minor: 0,
       paid_minor: 0,
       pending_minor: 0,
       failed_minor: 0,
@@ -190,6 +206,7 @@ export class PayoutsService {
     return {
       summary: {
         grossBookedMinor: summary.gross_booked_minor,
+        awaitingReleaseMinor: summary.awaiting_release_minor,
         paidMinor: summary.paid_minor,
         pendingMinor: summary.pending_minor,
         failedMinor: summary.failed_minor,
@@ -204,15 +221,6 @@ export class PayoutsService {
     };
   }
 
-  private async completeAndTransfer(reservationId: string) {
-    await this.database.query(
-      `UPDATE reservations SET status = 'COMPLETED', updated_at = now()
-       WHERE id = $1 AND status = 'CONFIRMED' AND end_at <= now()`,
-      [reservationId],
-    );
-    return this.createTransfer(reservationId);
-  }
-
   private async createTransfer(reservationId: string): Promise<TransferResponse> {
     const reservation = await this.getTransferContext(reservationId);
     if (!reservation) {
@@ -223,12 +231,16 @@ export class PayoutsService {
       throw new ConflictException('Only successfully paid reservations can be released');
     }
 
-    if (
-      !reservation.stripe_account_id ||
-      reservation.stripe_connect_transfers_status !== 'active' ||
-      reservation.stripe_connect_payouts_status !== 'active'
-    ) {
-      throw new ConflictException('Host Stripe Connect onboarding is not ready');
+    const previous = await this.findTransfer(reservationId);
+    if (previous && (previous.provider_transfer_id || previous.status !== 'FAILED')) {
+      return this.toResponse(previous);
+    }
+    if (!reservation.stripe_account_id) {
+      throw new ConflictException('Booking completed. Set up Stripe payouts to receive your earnings.');
+    }
+    const readiness = await this.connect.getStatus({ sub: reservation.host_id });
+    if (!readiness.readyForTransfers || readiness.accountId !== reservation.stripe_account_id) {
+      throw new ConflictException('Booking completed. Finish Stripe verification before requesting a transfer.');
     }
 
     const feeBps = this.platformFeeBps();
@@ -244,7 +256,12 @@ export class PayoutsService {
          platform_fee_minor, currency_code, status
        )
        VALUES ($1, $2, $3, $4, $5, $6, 'PENDING')
-       ON CONFLICT (reservation_id) DO NOTHING
+       ON CONFLICT (reservation_id) DO UPDATE SET status = 'PENDING',
+         failure_message = NULL, updated_at = now()
+       WHERE payout_transfers.status = 'FAILED'
+         AND payout_transfers.provider_transfer_id IS NULL
+         AND payout_transfers.stripe_account_id = EXCLUDED.stripe_account_id
+         AND payout_transfers.failure_message = 'insufficient_balance'
        RETURNING id, reservation_id, host_id, stripe_account_id,
                  provider_transfer_id, amount_minor, platform_fee_minor,
                  currency_code, status, failure_message, paid_at`,
@@ -262,7 +279,7 @@ export class PayoutsService {
     if (!payout) {
       throw new ConflictException('Payout transfer could not be initialized');
     }
-    if (payout.status === 'PAID') {
+    if (!inserted.rowCount) {
       return this.toResponse(payout);
     }
 
@@ -276,23 +293,24 @@ export class PayoutsService {
       });
       const updated = await this.database.query<TransferRow>(
         `UPDATE payout_transfers
-         SET provider_transfer_id = $2, status = 'PENDING',
-             failure_message = NULL, paid_at = NULL, updated_at = now()
-         WHERE id = $1
+         SET provider_transfer_id = $2, status = 'PAID',
+             failure_message = NULL, paid_at = now(), updated_at = now()
+         WHERE id = $1 AND status = 'PENDING' AND provider_transfer_id IS NULL
          RETURNING id, reservation_id, host_id, stripe_account_id,
                    provider_transfer_id, amount_minor, platform_fee_minor,
                    currency_code, status, failure_message, paid_at`,
         [payout.id, transfer.id],
       );
-      return this.toResponse(updated.rows[0]);
+      return this.toResponse(updated.rows[0] ?? (await this.findTransfer(reservationId)) ?? payout);
     } catch (error) {
+      // A network error might follow a successful transfer. Only retry explicit balance failures.
+      const insufficient = (error as { code?: string })?.code === 'balance_insufficient';
       await this.database.query(
-        `UPDATE payout_transfers
-         SET status = 'FAILED', failure_message = $2, updated_at = now()
-         WHERE id = $1`,
-        [payout.id, error instanceof Error ? error.message : String(error)],
+        `UPDATE payout_transfers SET status = 'FAILED', failure_message = $2, updated_at = now()
+         WHERE id = $1 AND provider_transfer_id IS NULL AND status = 'PENDING'`,
+        [payout.id, insufficient ? 'insufficient_balance' : 'review_required'],
       );
-      throw error;
+      throw new ConflictException(insufficient ? 'Platform balance is insufficient. Transfer will be retried.' : 'Transfer needs review. Contact ParkMate support.');
     }
   }
 
@@ -308,7 +326,7 @@ export class PayoutsService {
       currency_code: string;
       payment_status: string;
     }>(
-      `SELECT r.id, s.owner_id AS host_id, u.stripe_connect_account_id,
+      `SELECT r.id, s.owner_id AS host_id, u.stripe_connect_account_id AS stripe_account_id,
               u.stripe_connect_transfers_status, u.stripe_connect_payouts_status,
               r.is_free_booking, r.list_price_minor AS amount_minor, s.currency_code,
               p.status AS payment_status
@@ -316,7 +334,8 @@ export class PayoutsService {
        JOIN parking_spaces s ON s.id = r.parking_space_id
        JOIN users u ON u.id = s.owner_id
        LEFT JOIN payments p ON p.reservation_id = r.id
-       WHERE r.id = $1 AND r.status = 'COMPLETED'`,
+       WHERE r.id = $1 AND r.status = 'COMPLETED' AND r.end_at <= now()
+         AND s.owner_id <> r.driver_id AND u.account_status = 'ACTIVE'`,
       [reservationId],
     );
     return result.rows[0];
