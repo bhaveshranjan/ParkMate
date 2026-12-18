@@ -26,6 +26,13 @@ try {
       `CREATE TEMP TABLE ${name} (LIKE public.${name} INCLUDING ALL) ON COMMIT DROP`,
     );
   }
+  await db.query(
+    "ALTER TABLE reservations ADD COLUMN IF NOT EXISTS booking_provider text DEFAULT 'stripe', ADD COLUMN IF NOT EXISTS booking_fee_minor integer",
+  );
+  await db.query(
+    'ALTER TABLE payout_transfers ADD COLUMN IF NOT EXISTS cashfree_vendor_id text',
+  );
+  process.env.STRIPE_SECRET_KEY = 'sk_test_simulation';
   const ids = (
     await db.query(`INSERT INTO users(email,display_name,role)
     VALUES ('host@example.com','Host','HOST'), ('driver@example.com','Driver','DRIVER')

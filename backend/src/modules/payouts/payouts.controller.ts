@@ -48,7 +48,8 @@ export class PayoutJobController {
     if (
       !secret ||
       authorization !== `Bearer ${secret}` ||
-      !/^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? '')
+      (!/^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? '') &&
+        process.env.PAYMENT_PROVIDER !== 'cashfree_sandbox')
     )
       throw new UnauthorizedException();
     return this.payouts.releaseDueTransfers();

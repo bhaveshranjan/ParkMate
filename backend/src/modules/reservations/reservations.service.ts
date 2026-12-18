@@ -11,7 +11,9 @@ import { PaymentsService } from '../payments/payments.service.js';
 import { CreateHoldDto } from './dto/create-hold.dto.js';
 import {
   cancellationRefundPercent,
-  FREE_BOOKING_LIMIT,
+  bookingPrice,
+  commission,
+  DEFAULT_FEE_BPS,
   refundAmountMinor,
 } from './booking-policy.js';
 
@@ -36,6 +38,8 @@ interface ReservationRow {
   price_minor: number;
   is_free_booking: boolean;
   list_price_minor: number;
+  booking_provider: string;
+  booking_fee_minor: number | null;
   cancellation_refund_percent: number | null;
   cancellation_refund_amount_minor: number | null;
   cancelled_at: Date | null;
@@ -88,7 +92,10 @@ export class ReservationsService {
 
     const normalizedKey = idempotencyKey?.trim() || undefined;
     if (normalizedKey) {
-      const existing = await this.findByIdempotencyKey(driver.sub, normalizedKey);
+      const existing = await this.findByIdempotencyKey(
+        driver.sub,
+        normalizedKey,
+      );
       if (existing) {
         return this.toReservation(existing);
       }
@@ -111,49 +118,78 @@ export class ReservationsService {
       throw new NotFoundException('Published parking space not found');
     }
 
-    if (!(await this.availability.isIntervalAvailable(input.spaceId, startAt, endAt))) {
-      throw new ConflictException('Parking space is not available for the requested time');
+    if (
+      !(await this.availability.isIntervalAvailable(
+        input.spaceId,
+        startAt,
+        endAt,
+      ))
+    ) {
+      throw new ConflictException(
+        'Parking space is not available for the requested time',
+      );
     }
 
     const listPriceMinor = Math.ceil(
-      (space.hourly_rate_minor * (endAt.getTime() - startAt.getTime())) / 3_600_000,
+      (space.hourly_rate_minor * (endAt.getTime() - startAt.getTime())) /
+        3_600_000,
     );
     const holdExpiresAt = new Date(Date.now() + holdDurationMs);
 
     try {
       const reservation = await this.database.transaction(async (client) => {
         // Serialise the promotion counter per driver so concurrent holds cannot
-        // allocate more than the first ten free bookings.
-        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [driver.sub]);
+        // allocate more than the first ten discounts.
+        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
+          driver.sub,
+        ]);
         await client.query(
           `UPDATE reservations
            SET status = 'EXPIRED', updated_at = now()
            WHERE status = 'HOLD' AND hold_expires_at <= now()`,
         );
 
-        const freeBookingResult = await client.query<{ count: string }>(
-          `SELECT COUNT(*)::text AS count
-           FROM reservations
-           WHERE driver_id = $1 AND is_free_booking = true`,
+        const offers = await client.query<{ count: string }>(
+          `SELECT COUNT(*)::text AS count FROM reservations
+           WHERE driver_id = $1 AND (list_price_minor > price_minor OR is_free_booking)
+             AND status NOT IN ('EXPIRED','PAYMENT_FAILED')
+             AND (status <> 'CANCELLED' OR is_free_booking OR EXISTS (
+               SELECT 1 FROM payments p WHERE p.reservation_id = reservations.id
+               AND p.status IN ('SUCCEEDED', 'REFUNDED', 'PARTIALLY_REFUNDED')
+             ))`,
           [driver.sub],
         );
-        const isFreeBooking =
-          Number(freeBookingResult.rows[0]?.count ?? 0) < FREE_BOOKING_LIMIT;
-        const priceMinor = isFreeBooking ? 0 : listPriceMinor;
+        const provider = process.env.PAYMENT_PROVIDER ?? 'stripe';
+        const minimumCharge = provider === 'cashfree_sandbox' ? 100 : 0;
+        const { isFreeBooking, priceMinor } = bookingPrice(
+          listPriceMinor,
+          Number(offers.rows[0].count),
+          space.currency_code,
+          minimumCharge,
+        );
+        if (!isFreeBooking && priceMinor < minimumCharge) {
+          throw new BadRequestException(
+            'Choose a longer stay. The minimum paid booking is ₹1.',
+          );
+        }
+        const fee = commission(
+          listPriceMinor,
+          Number(process.env.PLATFORM_FEE_BPS || DEFAULT_FEE_BPS),
+        );
         const status = isFreeBooking ? 'CONFIRMED' : 'HOLD';
 
         const result = await client.query<ReservationRow>(
           `INSERT INTO reservations (
              parking_space_id, driver_id, start_at, end_at, reserved_range,
              status, hold_expires_at, price_minor, is_free_booking,
-             list_price_minor, idempotency_key
+             list_price_minor, idempotency_key, booking_provider, booking_fee_minor
            )
            VALUES ($1, $2, $3, $4, tstzrange($3, $4, '[)'),
                    $5, CASE WHEN $8 THEN NULL::timestamptz ELSE $6::timestamptz END,
-                   $7, $8, $9, $10)
+                   $7, $8, $9, $10, $11, $12)
            RETURNING id, parking_space_id, driver_id, start_at, end_at,
                      status, hold_expires_at, price_minor, is_free_booking,
-                     list_price_minor, cancellation_refund_percent,
+                     list_price_minor, booking_provider, booking_fee_minor, cancellation_refund_percent,
                      cancellation_refund_amount_minor, cancelled_at,
                      created_at, updated_at`,
           [
@@ -167,6 +203,8 @@ export class ReservationsService {
             isFreeBooking,
             listPriceMinor,
             normalizedKey ?? null,
+            provider,
+            fee,
           ],
         );
 
@@ -180,7 +218,10 @@ export class ReservationsService {
       }
 
       if ((error as { code?: string }).code === '23505' && normalizedKey) {
-        const existing = await this.findByIdempotencyKey(driver.sub, normalizedKey);
+        const existing = await this.findByIdempotencyKey(
+          driver.sub,
+          normalizedKey,
+        );
         if (existing) {
           return this.toReservation(existing, space.currency_code);
         }
@@ -194,7 +235,7 @@ export class ReservationsService {
     await this.expireStaleHolds();
     const result = await this.database.query<ReservationRow>(
       `SELECT r.id, r.parking_space_id, r.driver_id, r.start_at, r.end_at, r.status,
-              r.hold_expires_at, r.price_minor, r.is_free_booking, r.list_price_minor,
+              r.hold_expires_at, r.price_minor, r.is_free_booking, r.list_price_minor, r.booking_provider, r.booking_fee_minor,
               r.cancellation_refund_percent, r.cancellation_refund_amount_minor,
               r.cancelled_at, r.created_at, r.updated_at,
               s.name AS space_name, s.city, s.currency_code,
@@ -215,7 +256,7 @@ export class ReservationsService {
     await this.expireStaleHolds();
     const result = await this.database.query<ReservationRow>(
       `SELECT r.id, r.parking_space_id, r.driver_id, r.start_at, r.end_at, r.status,
-              r.hold_expires_at, r.price_minor, r.is_free_booking, r.list_price_minor,
+              r.hold_expires_at, r.price_minor, r.is_free_booking, r.list_price_minor, r.booking_provider, r.booking_fee_minor,
               r.cancellation_refund_percent, r.cancellation_refund_amount_minor,
               r.cancelled_at, r.created_at, r.updated_at,
               s.name AS space_name, s.city, s.currency_code,
@@ -244,7 +285,7 @@ export class ReservationsService {
       const result = await client.query<CancellationRow>(
         `SELECT r.id, r.parking_space_id, r.driver_id, r.start_at, r.end_at,
                 r.status, r.hold_expires_at, r.price_minor, r.is_free_booking,
-                r.list_price_minor, r.cancellation_refund_percent,
+                r.list_price_minor, r.booking_provider, r.booking_fee_minor, r.cancellation_refund_percent,
                 r.cancellation_refund_amount_minor, r.cancelled_at,
                 r.created_at, r.updated_at, s.currency_code,
                 p.id AS payment_id, p.provider_payment_id,
@@ -259,7 +300,10 @@ export class ReservationsService {
       );
       const reservation = result.rows[0];
 
-      if (!reservation || !['HOLD', 'CONFIRMED', 'ACTIVE'].includes(reservation.status)) {
+      if (
+        !reservation ||
+        !['HOLD', 'CONFIRMED', 'ACTIVE'].includes(reservation.status)
+      ) {
         throw new NotFoundException('Cancellable reservation not found');
       }
 
@@ -278,12 +322,18 @@ export class ReservationsService {
         );
       }
 
-      const refundAmount = reservation.paid_amount_minor
-        ? refundAmountMinor(reservation.paid_amount_minor, refundPercent)
-        : 0;
+      const refundAmount =
+        reservation.payment_status === 'SUCCEEDED' &&
+        reservation.paid_amount_minor
+          ? refundAmountMinor(reservation.paid_amount_minor, refundPercent)
+          : 0;
       let refund: RefundRow | null = null;
 
-      if (reservation.payment_id && reservation.provider_payment_id && refundAmount > 0) {
+      if (
+        reservation.payment_id &&
+        reservation.provider_payment_id &&
+        refundAmount > 0
+      ) {
         const inserted = await client.query<RefundRow>(
           `INSERT INTO payment_refunds (
              reservation_id, payment_id, amount_minor, refund_percent, status
@@ -320,6 +370,7 @@ export class ReservationsService {
       try {
         const providerRefund = await this.payments.createRefund({
           paymentIntentId: context.reservation.provider_payment_id,
+          provider: context.reservation.booking_provider,
           amountMinor: context.refund.amount_minor,
           reservationId: context.reservation.id,
           idempotencyKey: `parkmate-refund-${context.reservation.id}-${context.refund.amount_minor}`,
@@ -332,7 +383,9 @@ export class ReservationsService {
               : 'FAILED';
 
         if (refundStatus === 'FAILED') {
-          throw new ConflictException('Stripe could not create the refund');
+          throw new ConflictException(
+            'Payment provider could not create the refund',
+          );
         }
 
         await this.database.transaction(async (client) => {
@@ -361,7 +414,11 @@ export class ReservationsService {
                  cancellation_refund_amount_minor = $3, cancelled_at = now(),
                  updated_at = now()
              WHERE id = $1`,
-            [context.reservation.id, context.refundPercent, context.refundAmount],
+            [
+              context.reservation.id,
+              context.refundPercent,
+              context.refundAmount,
+            ],
           );
         });
       } catch (error) {
@@ -369,7 +426,10 @@ export class ReservationsService {
           `UPDATE payment_refunds
            SET status = 'FAILED', failure_message = $2, updated_at = now()
            WHERE id = $1`,
-          [context.refund.id, error instanceof Error ? error.message : String(error)],
+          [
+            context.refund.id,
+            error instanceof Error ? error.message : String(error),
+          ],
         );
         throw error;
       }
@@ -409,7 +469,7 @@ export class ReservationsService {
   private async findByIdempotencyKey(driverId: string, idempotencyKey: string) {
     const result = await this.database.query<ReservationRow>(
       `SELECT id, parking_space_id, driver_id, start_at, end_at, status,
-              hold_expires_at, price_minor, is_free_booking, list_price_minor,
+              hold_expires_at, price_minor, is_free_booking, list_price_minor, booking_provider, booking_fee_minor,
               cancellation_refund_percent, cancellation_refund_amount_minor,
               cancelled_at, created_at, updated_at
        FROM reservations
@@ -426,7 +486,9 @@ export class ReservationsService {
       Number.isNaN(endAt.getTime()) ||
       startAt >= endAt
     ) {
-      throw new BadRequestException('startAt and endAt must be valid with startAt before endAt');
+      throw new BadRequestException(
+        'startAt and endAt must be valid with startAt before endAt',
+      );
     }
 
     if (startAt <= new Date()) {
@@ -439,11 +501,16 @@ export class ReservationsService {
     currencyCode = 'INR',
     refundStatus: string | null = null,
   ) {
-    const canCancel = ['HOLD', 'CONFIRMED', 'ACTIVE'].includes(reservation.status);
+    const canCancel = ['HOLD', 'CONFIRMED', 'ACTIVE'].includes(
+      reservation.status,
+    );
     const previewPercent = canCancel
-      ? cancellationRefundPercent((reservation.start_at.getTime() - Date.now()) / 60_000)
+      ? cancellationRefundPercent(
+          (reservation.start_at.getTime() - Date.now()) / 60_000,
+        )
       : null;
-    const effectiveRefundPercent = reservation.cancellation_refund_percent ?? previewPercent;
+    const effectiveRefundPercent =
+      reservation.cancellation_refund_percent ?? previewPercent;
     const effectiveRefundAmount =
       reservation.cancellation_refund_amount_minor ??
       (effectiveRefundPercent === null
@@ -460,6 +527,9 @@ export class ReservationsService {
       holdExpiresAt: reservation.hold_expires_at,
       priceMinor: reservation.price_minor,
       listPriceMinor: reservation.list_price_minor,
+      discountMinor: reservation.list_price_minor - reservation.price_minor,
+      platformFeeMinor: reservation.booking_fee_minor,
+      bookingProvider: reservation.booking_provider,
       isFreeBooking: reservation.is_free_booking,
       spaceName: reservation.space_name ?? null,
       city: reservation.city ?? null,

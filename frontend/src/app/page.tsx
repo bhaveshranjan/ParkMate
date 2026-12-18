@@ -46,6 +46,9 @@ type Space = {
 };
 type Availability = { intervals: { start: string; end: string }[] };
 type Reservation = {
+  bookingProvider: 'stripe' | 'cashfree_sandbox';
+  discountMinor: number;
+  platformFeeMinor: number | null;
   id: string;
   spaceId?: string;
   spaceName: string | null;
@@ -71,12 +74,16 @@ type Reservation = {
   refundStatus?: string | null;
 };
 type Payment = {
+  provider?: string;
+  paymentSessionId?: string;
   clientSecret: string | null;
   amountMinor: number;
   currencyCode: string;
   status: string;
 };
 type HostEarnings = {
+  cashfreeSandbox: boolean;
+  sandboxVendorReady: boolean;
   summary: {
     grossBookedMinor: number;
     awaitingReleaseMinor: number;
@@ -168,6 +175,30 @@ const emptyListing = {
   hourlyRate: '',
 };
 const defaultSchedule = { weekday: 1, startLocal: '09:00', endLocal: '17:00' };
+
+type CashfreeFactory = (args: { mode: 'sandbox' }) => {
+  checkout(args: {
+    paymentSessionId: string;
+    redirectTarget: '_self';
+  }): Promise<{ error?: { message: string } } | undefined>;
+};
+async function openCashfree(paymentSessionId: string) {
+  const browser = window as Window & { Cashfree?: CashfreeFactory };
+  if (!browser.Cashfree)
+    await new Promise<void>((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+      script.onload = () => resolve();
+      script.onerror = () =>
+        reject(new Error('Could not load Cashfree. Please retry.'));
+      document.head.appendChild(script);
+    });
+  if (!browser.Cashfree) throw new Error('Cashfree is unavailable.');
+  const result = await browser
+    .Cashfree({ mode: 'sandbox' })
+    .checkout({ paymentSessionId, redirectTarget: '_self' });
+  if (result?.error) throw new Error(result.error.message);
+}
 
 function PaymentPanel({
   reservation,
@@ -546,7 +577,7 @@ export default function Home() {
       );
       setMessage(
         cancelled.refundStatus === 'PENDING'
-          ? 'Reservation cancelled. Stripe is processing the refund.'
+          ? 'Reservation cancelled. Your refund is processing.'
           : `Reservation cancelled. Refund: ${formatMoney(cancelled.cancellationRefundAmountMinor ?? 0, cancelled.currencyCode)}.`,
       );
       await loadAccountData(token, user);
@@ -576,7 +607,7 @@ export default function Home() {
       );
       setMessage(
         transfer.status === 'PAID'
-          ? 'Transferred to your Stripe balance.'
+          ? 'Transfer recorded. Check your earnings.'
           : transfer.status === 'FAILED'
             ? 'Transfer needs review. Contact ParkMate support.'
             : 'Transfer pending verification.',
@@ -648,6 +679,11 @@ export default function Home() {
       );
       if (payment.status === 'processing' || payment.status === 'succeeded') {
         setMessage('Payment submitted. Check My bookings for confirmation.');
+      } else if (
+        payment.provider === 'cashfree_sandbox' &&
+        payment.paymentSessionId
+      ) {
+        setCheckout({ reservation, payment });
       } else if (payment.clientSecret && payment.status !== 'canceled') {
         setCheckout({ reservation, payment });
       } else {
@@ -695,9 +731,7 @@ export default function Home() {
       );
       if (reservation.isFreeBooking) {
         resetBooking();
-        setMessage(
-          'Booking confirmed — this is one of your first 10 free bookings.',
-        );
+        setMessage('Booking confirmed. Your discount covered the full price.');
         if (user) await loadAccountData(token, user);
         return;
       }
@@ -1177,7 +1211,7 @@ export default function Home() {
                               )}
                             </strong>
                             <p className={styles.helpText}>
-                              Your first 10 bookings are free.
+                              Save up to ₹50 on each of your first 10 bookings.
                             </p>
                           </div>
                         )}
@@ -1397,7 +1431,7 @@ export default function Home() {
                       </p>
                       <p className={styles.helpText}>
                         {reservation.isFreeBooking
-                          ? 'Free booking'
+                          ? 'Covered by your discount'
                           : `${reservation.paymentStatus || 'Unpaid'} · ${formatMoney(reservation.priceMinor, reservation.currencyCode)}`}
                       </p>
                     </div>
@@ -1494,7 +1528,7 @@ export default function Home() {
             </div>
             <p>
               After parking ends, verified hosts can request a transfer to their
-              Stripe balance. Bank deposits follow Stripe’s payout schedule.
+              payment account. Sandbox transfers do not send real money.
             </p>
           </div>
           {hostEarnings && (
@@ -1506,7 +1540,7 @@ export default function Home() {
                 </strong>
               </div>
               <div>
-                <span>Transferred to Stripe</span>
+                <span>Transferred to provider</span>
                 <strong>{formatMoney(hostEarnings.summary.paidMinor)}</strong>
               </div>
               <div>
@@ -1537,6 +1571,10 @@ export default function Home() {
                   ['CONFIRMED', 'ACTIVE'].includes(reservation.status);
                 const ended = now >= Date.parse(reservation.endAt);
                 const payout = reservation.payoutStatus;
+                const ready =
+                  reservation.bookingProvider === 'cashfree_sandbox'
+                    ? hostEarnings?.sandboxVendorReady
+                    : connectStatus?.readyForTransfers;
                 const canRelease =
                   eligible &&
                   ended &&
@@ -1570,7 +1608,7 @@ export default function Home() {
                       </p>
                       <p className={styles.helpText}>
                         {payout === 'PAID'
-                          ? 'Transferred to Stripe'
+                          ? 'Transferred to provider'
                           : payout === 'FAILED'
                             ? reservation.payoutRetryable
                               ? 'Waiting for platform funds'
@@ -1581,7 +1619,7 @@ export default function Home() {
                                 ? 'No transfer due'
                                 : !ended
                                   ? 'Available after parking ends'
-                                  : !connectStatus?.readyForTransfers
+                                  : !ready
                                     ? 'Waiting for payout setup'
                                     : 'Ready for release'}
                       </p>
@@ -1590,15 +1628,18 @@ export default function Home() {
                       <strong>
                         {formatMoney(
                           reservation.payoutAmountMinor ??
-                            (eligible ? reservation.listPriceMinor : 0),
+                            (eligible
+                              ? reservation.listPriceMinor -
+                                (reservation.platformFeeMinor ?? 0)
+                              : 0),
                           reservation.currencyCode,
                         )}
                       </strong>
                       <span className={styles.helpText}>
-                        {payout ? 'Transfer amount' : 'Before fees'}
+                        {payout ? 'Transfer amount' : 'Estimated earnings'}
                       </span>
                       {canRelease &&
-                        (!connectStatus?.readyForTransfers ? (
+                        (!ready ? (
                           <a href="#payouts">Set up payouts</a>
                         ) : (
                           <button
@@ -1730,7 +1771,7 @@ export default function Home() {
                 />
               </label>
               <label className={styles.field}>
-                <span>Hourly rate (₹)</span>
+                <span>Hourly rate (₹) · 5% commission</span>
                 <input
                   required
                   placeholder="50"
@@ -1840,64 +1881,76 @@ export default function Home() {
         </section>
       )}
 
-      {user?.role === 'HOST' && (
+      {user?.role === 'HOST' && hostEarnings?.cashfreeSandbox && (
         <section className={styles.connectSection} id="payouts">
-          <div className={styles.connectCard}>
-            <div>
-              <p className={styles.eyebrow}>Host payouts</p>
-              <h2>Receive your earnings</h2>
-              <p>
-                Stripe verifies your identity and payout details before ParkMate
-                can route booking proceeds to you.
-              </p>
-            </div>
-            <div className={styles.connectState}>
-              <span
-                className={`${styles.statusPill} ${connectStatus?.readyForTransfers ? styles.readyPill : ''}`}
-              >
-                {connectStatus?.status === 'READY'
-                  ? 'Ready for payouts'
-                  : connectStatus?.status === 'PENDING'
-                    ? 'Verification in progress'
-                    : 'Setup required'}
-              </span>
-              <p>
-                {connectStatus?.readyForTransfers
-                  ? 'Your account can receive transfers. Check Stripe for bank payout details.'
-                  : connectStatus?.requirementsDue?.length
-                    ? `${connectStatus.requirementsDue.length} verification item(s) still due.`
-                    : 'Complete Stripe onboarding to unlock transfers and payouts.'}
-              </p>
-              <div className={styles.connectActions}>
-                <button
-                  className={styles.primaryButton}
-                  disabled={connectLoading}
-                  onClick={startConnectOnboarding}
-                >
-                  {connectLoading
-                    ? 'Opening…'
-                    : connectStatus?.readyForTransfers
-                      ? 'Manage verification'
-                      : connectStatus?.accountId
-                        ? 'Continue verification'
-                        : 'Start payout setup'}
-                </button>
-                {connectStatus?.accountId && (
-                  <button
-                    className={styles.outlineButton}
-                    disabled={
-                      connectLoading || !connectStatus.readyForTransfers
-                    }
-                    onClick={openConnectDashboard}
-                  >
-                    Open earnings dashboard
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          <h2>Cashfree sandbox</h2>
+          <p>
+            {hostEarnings.sandboxVendorReady
+              ? 'Test vendor mapped. Transfers use simulated funds.'
+              : 'A ParkMate administrator must map a sandbox vendor to this host before test transfers.'}
+          </p>
         </section>
       )}
+      {user?.role === 'HOST' &&
+        hostEarnings &&
+        !hostEarnings.cashfreeSandbox && (
+          <section className={styles.connectSection} id="payouts">
+            <div className={styles.connectCard}>
+              <div>
+                <p className={styles.eyebrow}>Host payouts</p>
+                <h2>Receive your earnings</h2>
+                <p>
+                  Stripe verifies your identity and payout details before
+                  ParkMate can route booking proceeds to you.
+                </p>
+              </div>
+              <div className={styles.connectState}>
+                <span
+                  className={`${styles.statusPill} ${connectStatus?.readyForTransfers ? styles.readyPill : ''}`}
+                >
+                  {connectStatus?.status === 'READY'
+                    ? 'Ready for payouts'
+                    : connectStatus?.status === 'PENDING'
+                      ? 'Verification in progress'
+                      : 'Setup required'}
+                </span>
+                <p>
+                  {connectStatus?.readyForTransfers
+                    ? 'Your account can receive transfers. Check Stripe for bank payout details.'
+                    : connectStatus?.requirementsDue?.length
+                      ? `${connectStatus.requirementsDue.length} verification item(s) still due.`
+                      : 'Complete Stripe onboarding to unlock transfers and payouts.'}
+                </p>
+                <div className={styles.connectActions}>
+                  <button
+                    className={styles.primaryButton}
+                    disabled={connectLoading}
+                    onClick={startConnectOnboarding}
+                  >
+                    {connectLoading
+                      ? 'Opening…'
+                      : connectStatus?.readyForTransfers
+                        ? 'Manage verification'
+                        : connectStatus?.accountId
+                          ? 'Continue verification'
+                          : 'Start payout setup'}
+                  </button>
+                  {connectStatus?.accountId && (
+                    <button
+                      className={styles.outlineButton}
+                      disabled={
+                        connectLoading || !connectStatus.readyForTransfers
+                      }
+                      onClick={openConnectDashboard}
+                    >
+                      Open earnings dashboard
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
       <footer className={styles.footer}>
         <a className={styles.brand} href="#top">
           <span className={styles.brandMark}>P</span>parkmate
@@ -1911,6 +1964,10 @@ export default function Home() {
               <div>
                 <p className={styles.eyebrow}>Secure checkout</p>
                 <h2>Finish your booking</h2>
+                <p>
+                  Parking {formatMoney(checkout.reservation.listPriceMinor)} ·
+                  Discount {formatMoney(checkout.reservation.discountMinor)}
+                </p>
               </div>
               <button
                 className={styles.closeButton}
@@ -1926,7 +1983,32 @@ export default function Home() {
                 ×
               </button>
             </div>
-            {stripePromise && checkout.payment.clientSecret ? (
+            {checkout.payment.provider === 'cashfree_sandbox' &&
+            checkout.payment.paymentSessionId ? (
+              <div className={styles.paymentForm}>
+                <p>Cashfree sandbox · Test payments only</p>
+                <button
+                  className={styles.primaryButton}
+                  disabled={loading}
+                  onClick={async () => {
+                    setLoading(true);
+                    try {
+                      await openCashfree(checkout.payment.paymentSessionId!);
+                    } catch (cause) {
+                      setError(
+                        cause instanceof Error
+                          ? cause.message
+                          : 'Could not start checkout',
+                      );
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                >
+                  Pay {formatMoney(checkout.payment.amountMinor)} in sandbox
+                </button>
+              </div>
+            ) : stripePromise && checkout.payment.clientSecret ? (
               <Elements
                 stripe={stripePromise}
                 options={{

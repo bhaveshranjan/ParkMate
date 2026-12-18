@@ -1,3 +1,4 @@
+import { PaymentsModule } from '../payments/payments.module.js';
 import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AuthModule } from '../auth/auth.module.js';
@@ -12,6 +13,7 @@ import { HostEarningsController } from './host-earnings.controller.js';
 @Module({
   imports: [
     AuthModule,
+    PaymentsModule,
     ConnectModule,
     ...(process.env.VERCEL ? [] : [ScheduleModule.forRoot()]),
   ],

@@ -4,14 +4,25 @@ export interface AppEnvironment {
   frontendOrigins: string[];
 }
 
-export function loadEnvironment(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
+export function loadEnvironment(
+  env: NodeJS.ProcessEnv = process.env,
+): AppEnvironment {
   const nodeEnv = env.NODE_ENV ?? 'development';
   const port = Number(env.PORT ?? 3001);
   const frontendOrigins = (env.FRONTEND_ORIGIN ?? 'http://localhost:3000')
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
-  const feeBps = Number(env.PLATFORM_FEE_BPS ?? 0);
+  const feeBps = Number(env.PLATFORM_FEE_BPS || 500);
+  const provider = env.PAYMENT_PROVIDER ?? 'stripe';
+  if (!['stripe', 'cashfree_sandbox'].includes(provider))
+    throw new Error('Unsupported payment provider');
+  if (
+    provider === 'cashfree_sandbox' &&
+    (!env.CASHFREE_APP_ID?.trim() || !env.CASHFREE_SECRET_KEY?.trim())
+  ) {
+    throw new Error('Cashfree sandbox credentials required');
+  }
 
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error('PORT must be an integer between 1 and 65535');
@@ -26,10 +37,15 @@ export function loadEnvironment(env: NodeJS.ProcessEnv = process.env): AppEnviro
   }
 
   if (nodeEnv === 'production') {
-    const required = ['DATABASE_URL', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'];
+    const required =
+      provider === 'stripe'
+        ? ['DATABASE_URL', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET']
+        : ['DATABASE_URL', 'JWT_SECRET'];
     const missing = required.filter((key) => !env[key]?.trim());
     if (missing.length) {
-      throw new Error(`Missing production environment variables: ${missing.join(', ')}`);
+      throw new Error(
+        `Missing production environment variables: ${missing.join(', ')}`,
+      );
     }
 
     if (frontendOrigins.includes('*')) {
@@ -37,11 +53,19 @@ export function loadEnvironment(env: NodeJS.ProcessEnv = process.env): AppEnviro
     }
   }
 
-  if (env.STRIPE_SECRET_KEY && !/^(sk|rk)_(test|live)_/.test(env.STRIPE_SECRET_KEY)) {
-    throw new Error('STRIPE_SECRET_KEY must be a Stripe secret or restricted key');
+  if (
+    env.STRIPE_SECRET_KEY &&
+    !/^(sk|rk)_(test|live)_/.test(env.STRIPE_SECRET_KEY)
+  ) {
+    throw new Error(
+      'STRIPE_SECRET_KEY must be a Stripe secret or restricted key',
+    );
   }
 
-  if (env.STRIPE_WEBHOOK_SECRET && !env.STRIPE_WEBHOOK_SECRET.startsWith('whsec_')) {
+  if (
+    env.STRIPE_WEBHOOK_SECRET &&
+    !env.STRIPE_WEBHOOK_SECRET.startsWith('whsec_')
+  ) {
     throw new Error('STRIPE_WEBHOOK_SECRET must start with whsec_');
   }
 

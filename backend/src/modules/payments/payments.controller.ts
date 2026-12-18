@@ -32,6 +32,21 @@ export class PaymentsController {
     );
   }
 
+  @Post('payments/webhooks/cashfree')
+  @HttpCode(200)
+  cashfreeWebhook(
+    @Req() request: RawBodyRequest<Request>,
+    @Headers('x-webhook-signature') signature = '',
+    @Headers('x-webhook-timestamp') timestamp = '',
+  ) {
+    if (!request.rawBody) throw new BadRequestException('Missing webhook body');
+    return this.payments.handleCashfreeWebhook(
+      request.rawBody,
+      timestamp,
+      signature,
+    );
+  }
+
   @Post('payments/webhooks/stripe')
   @HttpCode(200)
   handleStripeWebhook(
@@ -39,7 +54,9 @@ export class PaymentsController {
     @Headers('stripe-signature') signature?: string,
   ) {
     if (!request.rawBody || !signature) {
-      throw new BadRequestException('Stripe webhook body and signature are required');
+      throw new BadRequestException(
+        'Stripe webhook body and signature are required',
+      );
     }
 
     return this.payments.handleStripeWebhook(request.rawBody, signature);

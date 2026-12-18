@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
-          { key: 'Content-Security-Policy', value: `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ${apiOrigin} https://api.stripe.com https://*.stripe.com https://*.stripe.network; frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://*.stripe.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` },
+          { key: 'Content-Security-Policy', value: `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://js.stripe.com https://sdk.cashfree.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ${apiOrigin} https://api.stripe.com https://*.stripe.com https://*.stripe.network https://*.cashfree.com; frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://*.stripe.com https://*.cashfree.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` },
         ],
       },
     ];
