@@ -45,7 +45,11 @@ export class PayoutJobController {
   @Get('host-transfers')
   run(@Headers('authorization') authorization?: string) {
     const secret = process.env.CRON_SECRET;
-    if (!secret || authorization !== `Bearer ${secret}`)
+    if (
+      !secret ||
+      authorization !== `Bearer ${secret}` ||
+      !/^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? '')
+    )
       throw new UnauthorizedException();
     return this.payouts.releaseDueTransfers();
   }
