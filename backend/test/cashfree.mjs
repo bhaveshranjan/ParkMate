@@ -4,12 +4,13 @@ import { ReservationsService } from '../dist/modules/reservations/reservations.s
 // Run after npm run build against a migrated local database. Never contacts Stripe.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseEnv } from 'node:util';
+
 import pg from 'pg';
 import { PayoutsService } from '../dist/modules/payouts/payouts.service.js';
 import { PaymentsService } from '../dist/modules/payments/payments.service.js';
 
-const connectionString = parseEnv(readFileSync('.env', 'utf8')).DATABASE_URL;
+const connectionString = process.env.DATABASE_URL;
+assert.ok(connectionString && new URL(connectionString).pathname.endsWith('_test'), 'Use a disposable local test database');
 assert.ok(
   ['localhost', '127.0.0.1'].includes(new URL(connectionString).hostname),
 );

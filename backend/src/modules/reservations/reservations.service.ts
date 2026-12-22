@@ -91,13 +91,25 @@ export class ReservationsService {
     this.validateRange(startAt, endAt);
 
     const normalizedKey = idempotencyKey?.trim() || undefined;
+    const replay = (row: ReservationRow) => {
+      if (
+        row.parking_space_id !== input.spaceId ||
+        row.start_at.getTime() !== startAt.getTime() ||
+        row.end_at.getTime() !== endAt.getTime()
+      ) {
+        throw new ConflictException(
+          'This request key belongs to a different booking',
+        );
+      }
+      return this.toReservation(row);
+    };
     if (normalizedKey) {
       const existing = await this.findByIdempotencyKey(
         driver.sub,
         normalizedKey,
       );
       if (existing) {
-        return this.toReservation(existing);
+        return replay(existing);
       }
     }
 
@@ -125,6 +137,13 @@ export class ReservationsService {
         endAt,
       ))
     ) {
+      if (normalizedKey) {
+        const previous = await this.findByIdempotencyKey(
+          driver.sub,
+          normalizedKey,
+        );
+        if (previous) return replay(previous);
+      }
       throw new ConflictException(
         'Parking space is not available for the requested time',
       );
@@ -213,20 +232,20 @@ export class ReservationsService {
 
       return this.toReservation(reservation, space.currency_code);
     } catch (error) {
-      if ((error as { code?: string }).code === '23P01') {
-        throw new ConflictException('Parking space is no longer available');
-      }
-
-      if ((error as { code?: string }).code === '23505' && normalizedKey) {
+      const code = (error as { code?: string }).code;
+      if ((code === '23505' || code === '23P01') && normalizedKey) {
         const existing = await this.findByIdempotencyKey(
           driver.sub,
           normalizedKey,
         );
         if (existing) {
-          return this.toReservation(existing, space.currency_code);
+          return replay(existing);
         }
       }
 
+      if (code === '23P01') {
+        throw new ConflictException('Parking space is no longer available');
+      }
       throw error;
     }
   }
@@ -491,6 +510,11 @@ export class ReservationsService {
       );
     }
 
+    if (endAt.getTime() - startAt.getTime() < 10 * 60_000) {
+      throw new BadRequestException(
+        'Reservations must last at least 10 minutes',
+      );
+    }
     if (startAt <= new Date()) {
       throw new BadRequestException('Reservations must start in the future');
     }

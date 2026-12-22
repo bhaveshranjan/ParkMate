@@ -57,3 +57,40 @@ describe('AvailabilityService', () => {
     ]);
   });
 });
+
+it('matches an independent minute-by-minute oracle across 200 seeded schedules', () => {
+  const service = new AvailabilityService();
+  let seed = 22122026;
+  const draw = (n: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 2 ** 32) * n);
+  };
+  const date = (n: number) => new Date(Date.UTC(2026, 11, 22, 9, n));
+  for (let round = 0; round < 200; round++) {
+    const free = Array<boolean>(180).fill(true);
+    const statuses = ['CONFIRMED', 'HOLD', 'CANCELLED', 'EXPIRED'] as const;
+    const blocks = Array.from({ length: draw(16) }, () => {
+      const a = draw(220) - 20;
+      const b = a + 1 + draw(60);
+      const status = statuses[draw(statuses.length)];
+      if (status === 'CONFIRMED' || status === 'HOLD')
+        for (let i = Math.max(0, a); i < Math.min(180, b); i++) free[i] = false;
+      return { start: date(a), end: date(b), status };
+    });
+    const gaps = service.calculateFreeIntervals(
+      [{ start: date(0), end: date(180) }],
+      blocks,
+    );
+    const expected = [];
+    for (let n = 0; n < 180;) {
+      if (!free[n]) {
+        n++;
+        continue;
+      }
+      const first = n;
+      while (free[n]) n++;
+      expected.push({ start: date(first), end: date(n) });
+    }
+    expect(gaps, `Schedule ${round}`).toEqual(expected);
+  }
+});

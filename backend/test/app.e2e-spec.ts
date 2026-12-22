@@ -235,6 +235,21 @@ describe('AppController (e2e)', () => {
       })
       .expect(201);
     expect(retry.body.id).toBe(firstHold.body.id);
+    for (const [minutes, status] of [
+      [9, 400],
+      [30, 409],
+    ]) {
+      await request(app.getHttpServer())
+        .post('/api/reservations/holds')
+        .set('Authorization', `Bearer ${driver.body.accessToken}`)
+        .set('Idempotency-Key', 'phase3-hold-1')
+        .send({
+          spaceId,
+          startAt: bookingStart.toUTC().toISO(),
+          endAt: bookingStart.plus({ minutes }).toUTC().toISO(),
+        })
+        .expect(status);
+    }
 
     await request(app.getHttpServer())
       .post(`/api/reservations/${firstHold.body.id}/payment-intent`)
