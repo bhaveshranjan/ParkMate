@@ -8,9 +8,9 @@ refunds, and host transfers. The API is served under `/api`.
 From the repository root:
 
 ```bash
-docker compose up -d
+docker compose up -d --wait postgres
 cd backend
-npm install
+npm ci
 npm run db:migrate
 npm run start:dev
 ```
@@ -19,7 +19,7 @@ Run the frontend in another terminal:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -44,20 +44,12 @@ permissions required by the integration where possible.
 
 ## Environment
 
-Copy `.env.example` to `.env` and set local values. In production, startup
-fails when `DATABASE_URL`, `STRIPE_SECRET_KEY`, or `STRIPE_WEBHOOK_SECRET` is
-missing, and wildcard CORS is rejected. `FRONTEND_ORIGIN` accepts a
-comma-separated list of allowed origins.
+Use Node 24. The local development defaults target the Docker Compose database. Supply environment variables to the process when using another database. For a local configuration file, build first and start with `node --env-file=.env dist/main.js`. The migration script reads DATABASE_URL from the process environment.
+
+In production set DATABASE_URL, JWT_SECRET, FRONTEND_ORIGIN, STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET for the default Stripe path. Use a unique signing secret, an exact list of allowed web origins, a verified database certificate where needed and test-mode credentials. CRON_SECRET authenticates the daily host-transfer job. No provider credentials are required for the browser example.
+
+PAYMENT_PROVIDER defaults to stripe. The optional cashfree_sandbox path needs sandbox credentials and a configured vendor mapping. Keep it disabled until the provider setup is verified. [The current pricing rules](src/modules/reservations/booking-policy.ts) supersede early story documents.
 
 ## Checks
 
-```bash
-npm run lint
-npm test
-npm run build
-npm run test:e2e
-```
-
-The end-to-end suite requires the PostgreSQL container and migrated schema.
-Stripe scenarios additionally require a running Stripe CLI forwarder and test
-credentials.
+From here, run `npm run lint`, `npm test` and `npm run build` for fast checks. From the root, run `bash scripts/verify.sh` to include migration replay, API tests and both provider simulations. That command manages its own disposable loopback PostGIS database. The integration and simulation scripts require a local database ending in _test. Do not run them against shared data.

@@ -1,0 +1,13 @@
+utc_date,recorded_model,effort,unique_turns
+2026-11-29,gpt-5.6-luna,high,9
+2026-11-30,gpt-5.6-luna,high,2
+2026-12-01,gpt-5.6-luna,high,2
+2026-12-02,gpt-5.6-luna,high,12
+2026-12-06,gpt-5.6-luna,high,3
+2026-12-07,gpt-5.6-luna,high,6
+2026-12-08,gpt-5.6-luna,high,1
+2026-12-09,gpt-5.6-luna,high,7
+2026-12-11,gpt-5.6-luna,high,11
+2026-12-17,gpt-5.6-luna,high,2
+2026-12-17,gpt-6.3-astra,medium,6
+2026-12-18,gpt-6.3-astra,medium,3
