@@ -18,6 +18,7 @@ import {
   toIso,
   type Slot,
 } from '../lib/booking';
+import TryParking from './try-parking';
 import styles from './page.module.css';
 
 type Role = 'DRIVER' | 'HOST';
@@ -276,6 +277,9 @@ export default function Home() {
   );
   const [user, setUser] = useState<User | null>(null);
   const [spaces, setSpaces] = useState<Space[]>([]);
+  const [finding, setFinding] = useState(true);
+  const [failedSearch, setFailedSearch] = useState(false);
+  const searchRequest = useRef(0);
   const [selectedSpace, setSelectedSpace] = useState<Space | null>(null);
   const [availability, setAvailability] = useState<Availability | null>(null);
   const [firstDay, setFirstDay] = useState('');
@@ -405,13 +409,7 @@ export default function Home() {
           setError('Could not restore your session. Please sign in again.');
         });
     }
-    apiFetch<Space[]>('/spaces')
-      .then(setSpaces)
-      .catch((cause) =>
-        setError(
-          cause instanceof Error ? cause.message : 'Could not load spaces.',
-        ),
-      );
+    void runSearch('', '');
   }, []);
 
   async function loadConnectStatus(activeToken: string) {
@@ -458,25 +456,33 @@ export default function Home() {
     }
   }
 
-  async function searchSpaces(event?: FormEvent) {
-    event?.preventDefault();
+  async function runSearch(place: string, kind: string) {
+    const request = ++searchRequest.current;
+    setFinding(true);
+    setFailedSearch(false);
     try {
-      setLoading(true);
-      setError('');
-      resetBooking();
       const params = new URLSearchParams();
-      if (city.trim()) params.set('city', city.trim());
-      if (spaceType) params.set('spaceType', spaceType);
-      setSpaces(
-        await apiFetch<Space[]>(`/spaces${params.size ? `?${params}` : ''}`),
+      if (place.trim()) params.set('city', place.trim());
+      if (kind) params.set('spaceType', kind);
+      const results = await apiFetch<Space[]>(
+        `/spaces${params.size ? `?${params}` : ''}`,
       );
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Could not load spaces.',
-      );
+      if (request === searchRequest.current) setSpaces(results);
+    } catch {
+      if (request === searchRequest.current) {
+        setSpaces([]);
+        setFailedSearch(true);
+      }
     } finally {
-      setLoading(false);
+      if (request === searchRequest.current) setFinding(false);
     }
+  }
+
+  function searchSpaces(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    resetBooking();
+    void runSearch(city, spaceType);
   }
 
   async function loadAvailability(space: Space, nextDate = today()) {
@@ -703,6 +709,7 @@ export default function Home() {
 
   async function reserveSelected() {
     if (!token) {
+      resetAuth();
       window.location.hash = 'account';
       return;
     }
@@ -796,7 +803,7 @@ export default function Home() {
       setCity('');
       setSpaceType('');
       resetBooking();
-      setSpaces(await apiFetch<Space[]>('/spaces'));
+      await runSearch('', '');
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : 'Could not publish listing.',
@@ -861,87 +868,34 @@ export default function Home() {
               Sign out
             </button>
           ) : (
-            <a href="#account">Sign in</a>
+            <a href="#account" onClick={resetAuth}>
+              Sign in
+            </a>
           )}
         </div>
       </nav>
       <section className={styles.hero} id="top">
         <div className={styles.heroCopy}>
-          <p className={styles.eyebrow}>Parking that fits your day</p>
+          <p className={styles.eyebrow}>Flexible parking · India</p>
           <h1>
-            Turn spare space into <em>easy arrivals.</em>
+            Find a spot for <em>just ten minutes.</em>
           </h1>
           <p className={styles.heroLead}>
-            Find a trusted parking spot near home, work, or wherever the day
-            takes you. Book only the minutes you need.
+            Book a gap between reservations or put your spare driveway to work.
+            Pick a start time and see the price before you commit.
           </p>
-          <a className={styles.primaryButton} href="#find">
-            Find a space
-          </a>
-        </div>
-        <div className={styles.heroCard}>
-          <div className={styles.mapGrid} />
-          <div className={`${styles.mapPin} ${styles.pinOne}`}>P</div>
-          <div className={`${styles.mapPin} ${styles.pinTwo}`}>P</div>
-          <div className={styles.mapCardLabel}>
-            <span className={styles.liveDot} /> Live availability
-          </div>
-        </div>
-      </section>
-      <section className={styles.trustRow}>
-        <div>
-          <strong>10 min</strong>
-          <span>shortest booking</span>
-        </div>
-        <div>
-          <strong>₹50</strong>
-          <span>example hourly rate</span>
-        </div>
-        <div>
-          <strong>24/7</strong>
-          <span>spaces when you need them</span>
-        </div>
-      </section>
-
-      <section
-        className={styles.problemSection}
-        aria-labelledby="parking-problems-title"
-      >
-        <div className={styles.problemHeading}>
-          <div>
-            <p className={styles.eyebrow}>The parking problem</p>
-            <h2 id="parking-problems-title">Does this sound familiar?</h2>
-          </div>
-          <p>
-            From a quick coffee stop to a full workday, parking problems show up
-            when you least need them.
-          </p>
-        </div>
-        <div
-          className={styles.problemRail}
-          aria-label="Common parking problems"
-        >
-          {parkingProblems.map((problem, index) => (
-            <article className={styles.problemSlide} key={problem}>
-              <span className={styles.problemNumber}>
-                {String(index + 1).padStart(2, '0')}
-              </span>
-              <h3>{problem}</h3>
-              <span className={styles.problemArrow}>↗</span>
-            </article>
-          ))}
-          <article className={`${styles.problemSlide} ${styles.solutionSlide}`}>
-            <span className={styles.problemNumber}>✦</span>
-            <p className={styles.eyebrow}>One simple solution</p>
-            <h3>Every parking problem has a place at ParkMate.</h3>
-            <a className={styles.solutionLink} href="#find">
-              Find your space <span>↗</span>
+          <div className={styles.actions}>
+            <a className={styles.primaryButton} href="#find">
+              Find a space <span aria-hidden="true">↘</span>
             </a>
-          </article>
+            <a href="#demo">Try the demo</a>
+          </div>
+          <p className={styles.note}>
+            Sandbox project · Use test details only. No real parking or
+            payments.
+          </p>
         </div>
-        <p className={styles.railHint}>
-          Scroll to explore the problems <span>→</span>
-        </p>
+        <TryParking />
       </section>
 
       <section className={styles.section} id="find">
@@ -951,8 +905,8 @@ export default function Home() {
             <h2>Find your next spot</h2>
           </div>
           <p>
-            Every listing shows the open intervals inside the host’s schedule,
-            so short stays stay possible.
+            Search by city, neighbourhood or PIN code. Pick a listing to see the
+            next available time in IST.
           </p>
         </div>
         <form className={styles.searchBar} onSubmit={searchSpaces}>
@@ -961,7 +915,7 @@ export default function Home() {
             <input
               value={city}
               onChange={(event) => setCity(event.target.value)}
-              placeholder="City, e.g. Mumbai"
+              placeholder="Try Bengaluru or a PIN code"
             />
           </label>
           <label>
@@ -983,14 +937,50 @@ export default function Home() {
           <button
             className={styles.darkButton}
             type="submit"
-            disabled={loading}
+            disabled={loading || finding}
           >
-            {loading ? 'Searching…' : 'Search spaces'}
+            {finding ? 'Searching…' : 'Search spaces'}
           </button>
         </form>
+        <div className={styles.shortcuts}>
+          <button
+            type="button"
+            onClick={() => {
+              setCity('Bengaluru');
+              setSpaceType('');
+              resetBooking();
+              void runSearch('Bengaluru', '');
+            }}
+          >
+            Try Bengaluru
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCity('');
+              setSpaceType('');
+              resetBooking();
+              void runSearch('', '');
+            }}
+          >
+            Show all spaces
+          </button>
+        </div>
         <div className={styles.contentGrid}>
-          <div className={styles.listColumn}>
-            {spaces.length ? (
+          <div className={styles.listColumn} aria-busy={finding}>
+            {finding ? (
+              <p role="status">Checking published spaces…</p>
+            ) : failedSearch ? (
+              <div className={styles.emptyState} role="alert">
+                <h3>Couldn’t load spaces</h3>
+                <button
+                  className={styles.textButton}
+                  onClick={() => void runSearch(city, spaceType)}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : spaces.length ? (
               spaces.map((space) => (
                 <article
                   className={`${styles.spaceCard} ${selectedSpace?.id === space.id ? styles.selectedCard : ''}`}
@@ -1033,11 +1023,11 @@ export default function Home() {
                 </article>
               ))
             ) : (
-              <div className={styles.emptyState}>
+              <div className={styles.emptyState} role="status">
                 <span className={styles.emptyIcon}>⌖</span>
-                <h3>No published spaces yet</h3>
+                <h3>No spaces match this search</h3>
                 <p>
-                  Be the first host in this area, or try clearing the filters.
+                  Try another area, show all spaces or explore the booking demo.
                 </p>
               </div>
             )}
@@ -1217,14 +1207,16 @@ export default function Home() {
                         )}
                         <button
                           className={styles.primaryButtonWide}
-                          disabled={loading || !fits}
+                          disabled={loading || !fits || user?.role === 'HOST'}
                           onClick={reserveSelected}
                         >
                           {loading
                             ? 'Preparing hold…'
-                            : user
-                              ? 'Reserve this space'
-                              : 'Sign in to reserve'}
+                            : user?.role === 'HOST'
+                              ? 'Use a driver account to reserve'
+                              : user
+                                ? 'Reserve this space'
+                                : 'Sign in to reserve'}
                         </button>
                       </>
                     )}
@@ -1498,7 +1490,7 @@ export default function Home() {
               })}
             </div>
           ) : (
-            <div className={styles.emptyState}>
+            <div className={styles.emptyState} role="status">
               <span className={styles.emptyIcon}>⌖</span>
               <h3>No bookings yet</h3>
               <p>Your confirmed and held reservations will appear here.</p>
@@ -1658,7 +1650,7 @@ export default function Home() {
               })}
             </div>
           ) : (
-            <div className={styles.emptyState}>
+            <div className={styles.emptyState} role="status">
               <span className={styles.emptyIcon}>◌</span>
               <h3>No host bookings yet</h3>
               <p>Reservations for your published spaces will appear here.</p>
@@ -1951,6 +1943,47 @@ export default function Home() {
             </div>
           </section>
         )}
+      <section
+        className={styles.problemSection}
+        aria-labelledby="parking-problems-title"
+      >
+        <div className={styles.problemHeading}>
+          <div>
+            <p className={styles.eyebrow}>The parking problem</p>
+            <h2 id="parking-problems-title">Does this sound familiar?</h2>
+          </div>
+          <p>
+            From a quick coffee stop to a full workday, parking problems show up
+            when you least need them.
+          </p>
+        </div>
+        <div
+          className={styles.problemRail}
+          aria-label="Common parking problems"
+        >
+          {parkingProblems.map((problem, index) => (
+            <article className={styles.problemSlide} key={problem}>
+              <span className={styles.problemNumber}>
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              <h3>{problem}</h3>
+              <span className={styles.problemArrow}>↗</span>
+            </article>
+          ))}
+          <article className={`${styles.problemSlide} ${styles.solutionSlide}`}>
+            <span className={styles.problemNumber}>✦</span>
+            <p className={styles.eyebrow}>One simple solution</p>
+            <h3>Every parking problem has a place at ParkMate.</h3>
+            <a className={styles.solutionLink} href="#find">
+              Find your space <span>↗</span>
+            </a>
+          </article>
+        </div>
+        <p className={styles.railHint}>
+          Scroll to explore the problems <span>→</span>
+        </p>
+      </section>
+
       <footer className={styles.footer}>
         <a className={styles.brand} href="#top">
           <span className={styles.brandMark}>P</span>parkmate

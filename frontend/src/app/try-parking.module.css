@@ -1,0 +1,205 @@
+.ticket {
+  --lime: #d2f774;
+  position: relative;
+  background: #103f33;
+  border-radius: 26px;
+  color: #fff;
+  padding: 30px 32px;
+  box-shadow: 0 22px 45px -20px #123d324d;
+  min-width: 0;
+  scroll-margin: 20px;
+}
+.head,
+.sites,
+.spot,
+.ticks,
+.total,
+.legend,
+.action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.kicker {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.badge {
+  font-size: 12px;
+  color: #d2f774;
+  background: #ffffff0d;
+  border: 1px solid #ffffff30;
+  border-radius: 50px;
+  padding: 6px 11px;
+}
+.sites {
+  margin: 22px 0 24px;
+  padding: 4px;
+  background: #092f26;
+  border-radius: 12px;
+  gap: 4px;
+}
+.sites button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: #d6e8de;
+  cursor: pointer;
+  border-radius: 9px;
+  padding: 10px 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.sites button[aria-pressed='true'] {
+  background: #fafbf4;
+  color: #123e31;
+}
+.sites button:disabled {
+  cursor: default;
+}
+.spot {
+  font-size: 14px;
+  color: #d7e7df;
+}
+.spot strong {
+  font-size: 17px;
+  color: white;
+}
+.cells {
+  display: grid;
+  grid-template-columns: repeat(18, 1fr);
+  gap: 3px;
+  margin: 14px 0 7px;
+}
+.cells span {
+  height: 43px;
+  border-radius: 4px;
+  background: repeating-linear-gradient(-55deg, #335a50 0 4px, #41665c 4px 6px);
+}
+.cells [data-state='open'],
+.legend span:first-child:before {
+  background: #91d2bb;
+}
+.cells [data-state='chosen'],
+.legend span:last-child:before,
+.cells [data-state='saved'] {
+  background: var(--lime);
+}
+.cells [data-state='saved'] {
+  box-shadow: inset 0 0 0 2px white;
+}
+.ticks {
+  font-size: 11px;
+  color: #c6dcd2;
+  font-variant-numeric: tabular-nums;
+}
+.legend {
+  justify-content: start;
+  gap: 18px;
+  font-size: 12px;
+  color: #daebe3;
+  margin-top: 18px;
+}
+.legend span:before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+  background: #547a70;
+}
+.line {
+  margin: 22px 0 18px;
+  border-top: 1px dashed #ffffff45;
+}
+.inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.inputs label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #dcf1e3;
+}
+.inputs select {
+  border-radius: 10px;
+  width: 100%;
+  display: block;
+  color: white;
+  background: #205245;
+  border: 1px solid #638279;
+  padding: 10px;
+  font-size: 15px;
+  margin-top: 6px;
+  cursor: pointer;
+}
+.total {
+  margin: 18px 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.total strong {
+  font-size: 22px;
+}
+.action {
+  width: 100%;
+  font-size: 15px;
+  padding: 13px 19px;
+  background: var(--lime);
+  color: #103f33;
+  font-weight: 700;
+  border: 0;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.action:hover {
+  background: #e1ffa1;
+}
+.action span {
+  font-size: 21px;
+}
+.confirmed {
+  min-height: 131px;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.confirmed strong {
+  color: var(--lime);
+  font-size: 20px;
+}
+.confirmed p {
+  margin: 6px 0;
+}
+.ticket :focus-visible {
+  outline: 3px solid #ffbe6d;
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .ticket {
+    padding: 20px 16px;
+    border-radius: 20px;
+  }
+  .kicker {
+    font-size: 18px;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+  .sites button {
+    font-size: 12px;
+  }
+  .legend {
+    gap: 11px;
+    font-size: 11px;
+  }
+  .cells {
+    gap: 2px;
+  }
+  .cells span {
+    height: 35px;
+  }
+}

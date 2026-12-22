@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test test/*.test.mjs",
+    "vercel-build": "npm run lint && npm test && npm run build"
   },
   "dependencies": {
     "@stripe/react-stripe-js": "^7.1.0",
@@ -22,5 +24,6 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "typescript": "^5"
-  }
+  },
+  "type": "module"
 }

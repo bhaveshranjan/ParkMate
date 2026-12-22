@@ -1,0 +1,32 @@
+// Public, read-only post-deployment checks. No accounts, keys or writes.
+import assert from 'node:assert/strict';
+const api = process.env.API_ORIGIN || 'https://parkmate-api-br.vercel.app';
+const web = process.env.WEB_ORIGIN || 'https://parkmate-web-br.vercel.app';
+async function get(url) {
+  const result = await fetch(url, {signal: AbortSignal.timeout(20000), headers: {Origin: web}});
+  assert.equal(result.status, 200, new URL(url).pathname);
+  if (url.startsWith(api)) assert.equal(result.headers.get('access-control-allow-origin'),web);
+  return result;
+}
+const html = await (await get(web)).text();
+assert.ok(html.includes('Reserve demo spot'), 'Missing interactive demo');
+const json = async route => (await get(api+'/api'+route)).json();
+const health = await json('/health');
+assert.equal(health.status,'ok');
+assert.equal(health.database,'up');
+const ids = results => results.map(r => r.id).sort();
+const [list, a, b] = await Promise.all(['/spaces','/spaces?city=Bengaluru','/spaces?city=Bangalore'].map(json));
+assert.deepEqual(ids(a),ids(b),'City alias results differ');
+console.log('Demo, API, CORS and database passed. Published listings:',list.length,'Bengaluru:',a.length);
+if (list.length) {
+  const from = Date.now();
+  const params = new URLSearchParams({from:new Date(from).toISOString(),to:new Date(from+28*86400000).toISOString()});
+  const result = await json('/spaces/'+list[0].id+'/availability?'+params);
+  assert.ok(Array.isArray(result.intervals));
+  let end = 0;
+  for(const interval of result.intervals) {
+    assert.ok(Date.parse(interval.start) >= end && Date.parse(interval.end)>Date.parse(interval.start));
+    end = Date.parse(interval.end);
+  }
+  console.log('Ordered, non-overlapping intervals on the first listing:',result.intervals.length);
+}
