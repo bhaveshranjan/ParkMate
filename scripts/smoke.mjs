@@ -10,6 +10,10 @@ async function get(url) {
 }
 const html = await (await get(web)).text();
 assert.ok(html.includes('Reserve demo spot'), 'Missing interactive demo');
+assert.ok(html.includes('href="/planner"'), 'Missing planner link');
+const planner = await (await get(web+'/planner')).text();
+assert.ok(planner.includes('Suggested arrival') && planner.includes('09:05') && planner.includes('09:00'), 'Missing flexible start example');
+console.log('Planner and its example passed.');
 const json = async route => (await get(api+'/api'+route)).json();
 const health = await json('/health');
 assert.equal(health.status,'ok');

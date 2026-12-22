@@ -1,0 +1,311 @@
+.page {
+  max-width: 1136px;
+  width: 100%;
+  margin: auto;
+  padding: 0 32px 30px;
+  color: #15372d;
+  font-variant-numeric: tabular-nums;
+}
+.page nav,
+.brand,
+.title,
+.lineHeading,
+.controls label > span,
+.line p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.page nav {
+  height: 80px;
+  font-weight: 700;
+  font-size: 14px;
+}
+.brand {
+  font-size: 22px;
+  letter-spacing: -0.05em;
+}
+.brand span {
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  background: #205940;
+  color: #fff;
+  width: 32px;
+  height: 32px;
+  border-radius: 50% 50% 50% 6px;
+}
+.page header {
+  margin: 36px 0;
+}
+.tag {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #805028;
+  font-weight: 800;
+}
+.page h1 {
+  margin: 12px 0;
+  font-size: clamp(44px, 6vw, 76px);
+  line-height: 1;
+  letter-spacing: -0.07em;
+}
+.page em {
+  font-family: Georgia, serif;
+  color: #255c48;
+  font-weight: 400;
+}
+.page header p {
+  color: #52675e;
+  font-size: 17px;
+  line-height: 1.55;
+  max-width: 630px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.86fr) minmax(0, 1.5fr);
+  gap: 22px;
+}
+.controls,
+.panel {
+  min-width: 0;
+  border-radius: 25px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+  padding: 32px;
+}
+.controls {
+  background: white;
+  border: 1px solid #d9e5db;
+}
+.title h2 {
+  font-size: 24px;
+  letter-spacing: -0.04em;
+}
+.title button {
+  border: none;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: #315f4b;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 6px 0 6px 10px;
+}
+.controls label,
+.controls legend {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+}
+.controls label strong {
+  font-size: 17px;
+}
+.controls select,
+.controls fieldset button {
+  padding: 11px 8px;
+  background: #fff;
+  border: 1px solid #b8cec0;
+  border-radius: 12px;
+  color: #193c31;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 44px;
+}
+.controls select {
+  margin-top: 9px;
+  width: 100%;
+  padding-left: 13px;
+}
+.controls fieldset {
+  border: none;
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+}
+.controls legend {
+  margin-bottom: 9px;
+}
+.controls fieldset button {
+  flex: 1;
+}
+.controls button[aria-pressed='true'] {
+  color: #fff;
+  background: #235c47;
+  border-color: #235c47;
+}
+.controls input {
+  width: 100%;
+  accent-color: #245f46;
+  margin-top: 7px;
+  min-height: 22px;
+  cursor: pointer;
+}
+.panel {
+  background: #113a30;
+  color: #fff;
+  padding: 36px;
+}
+.legend,
+.legend span {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.legend span {
+  gap: 7px;
+}
+.legend i {
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+}
+.lineHeading {
+  font-weight: 600;
+  font-size: 16px;
+}
+.lineHeading span {
+  font-size: 15px;
+  color: #e0f1e7;
+}
+.track {
+  display: flex;
+  overflow: hidden;
+  border-radius: 10px;
+  height: 56px;
+  margin: 12px 0 9px;
+  gap: 2px;
+}
+.track div {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  color: #19372d;
+  font-weight: 800;
+  font-size: 13px;
+}
+.stay {
+  background: #d3f77f;
+}
+.free {
+  background: #f6fbf5;
+}
+.lost {
+  background: repeating-linear-gradient(125deg, #ffd4a1 0 5px, #efb57c 5px 8px);
+}
+.line p {
+  color: #c2d7ce;
+  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.line b {
+  color: #fff;
+}
+.impact {
+  border-top: 1px solid #47675d;
+  padding-top: 22px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+.impact div {
+  font-family: Georgia, serif;
+  font-size: clamp(32px, 3.5vw, 46px);
+  letter-spacing: -0.055em;
+  color: #d3f77f;
+  white-space: nowrap;
+}
+.impact p {
+  font-size: 15px;
+  line-height: 1.5;
+}
+.page footer {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #4e675d;
+  margin-top: 20px;
+}
+.page :focus-visible {
+  outline: 3px solid #ad610b;
+  outline-offset: 3px;
+}
+@media (max-width: 880px) {
+  .page {
+    max-width: 630px;
+    padding: 0 18px 24px;
+  }
+  .grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .page header {
+    margin: 14px 0 24px;
+  }
+  .page header p {
+    font-size: 16px;
+  }
+  .controls,
+  .panel {
+    padding: 22px;
+    gap: 18px;
+  }
+  .impact {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .legend {
+    gap: 12px;
+  }
+  .track {
+    height: 44px;
+  }
+}
+@media (max-width: 450px) {
+  .page nav {
+    height: 65px;
+  }
+  .controls,
+  .panel {
+    padding: 17px;
+  }
+  .controls fieldset button {
+    font-size: 13px;
+    padding: 8px 3px;
+  }
+  .legend,
+  .legend span,
+  .line p {
+    font-size: 12px;
+  }
+  .lineHeading,
+  .lineHeading span {
+    font-size: 14px;
+  }
+  .tag {
+    font-size: 10px;
+  }
+  .track div {
+    font-size: 11px;
+  }
+  .legend {
+    gap: 9px;
+  }
+  .legend span {
+    gap: 4px;
+  }
+  .legend i {
+    width: 10px;
+    height: 10px;
+  }
+  .page h1 {
+    max-width: 330px;
+  }
+}

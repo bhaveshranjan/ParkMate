@@ -8,6 +8,7 @@ import {
 } from '@stripe/react-stripe-js';
 import { loadStripe } from '@stripe/stripe-js';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { apiFetch } from '../lib/api';
 import {
   bookingDays,
@@ -15,6 +16,7 @@ import {
   optionsFor,
   pageDays,
   shiftDate,
+  slotSuggestion,
   toIso,
   type Slot,
 } from '../lib/booking';
@@ -344,6 +346,7 @@ export default function Home() {
   const slots = days.find((day) => day.date === date)?.slots ?? [];
   const { slot, options } = optionsFor(slots, startAt);
   const fits = options.includes(duration);
+  const suggestion = fits ? slotSuggestion(slot, startAt, duration) : null;
   const hasDates = days.some((day) => day.slots.length);
   function chooseSlot(interval: Slot) {
     setDate(indiaTime(Date.parse(interval.start)).slice(0, 10));
@@ -889,6 +892,7 @@ export default function Home() {
               Find a space <span aria-hidden="true">↘</span>
             </a>
             <a href="#demo">Try the demo</a>
+            <Link href="/planner">Flexible starts ↗</Link>
           </div>
           <p className={styles.note}>
             Sandbox project · Use test details only. No real parking or
@@ -1146,13 +1150,6 @@ export default function Home() {
                               onChange={(event) => {
                                 const time = event.target.value;
                                 setStartTime(time);
-                                if (!time) return;
-                                const valid = optionsFor(
-                                  slots,
-                                  toIso(date, time),
-                                ).options;
-                                if (valid.length && !valid.includes(duration))
-                                  setDuration(valid[valid.length - 1]);
                               }}
                             />
                           </label>
@@ -1160,13 +1157,17 @@ export default function Home() {
                             <span>Duration</span>
                             <select
                               disabled={loading || !options.length}
-                              value={options.length ? duration : ''}
+                              value={fits ? duration : ''}
                               onChange={(event) =>
                                 setDuration(Number(event.target.value))
                               }
                             >
-                              {!options.length && (
-                                <option value="">No fit</option>
+                              {!fits && (
+                                <option value="" disabled>
+                                  {options.length
+                                    ? 'Choose duration'
+                                    : 'No fit'}
+                                </option>
                               )}
                               {options.map((n) => (
                                 <option key={n} value={n}>
@@ -1183,12 +1184,31 @@ export default function Home() {
                         <p role="status" className={styles.muted}>
                           {fits
                             ? `Booking from ${formatTime(startAt)} to ${formatTime(endAt)} IST`
-                            : !slots.length
-                              ? 'No bookable times remain on this date. Choose another available date.'
-                              : startAt && Date.parse(startAt) <= now
-                                ? 'That start time has passed. Select an available time above.'
-                                : 'Select a time above or enter a start with at least 10 minutes free.'}
+                            : options.length
+                              ? `Your ${duration}-minute stay no longer fits. Choose a shorter stay or an earlier start.`
+                              : !slots.length
+                                ? 'No bookable times remain on this date. Choose another available date.'
+                                : startAt && Date.parse(startAt) <= now
+                                  ? 'That start time has passed. Select an available time above.'
+                                  : 'Select a time above or enter a start with at least 10 minutes free.'}
                         </p>
+                        {suggestion && (
+                          <div className={styles.suggestion}>
+                            <p>
+                              Flexible by {Math.abs(suggestion.shift)} min? Keep
+                              your {duration}-minute stay and leave{' '}
+                              {suggestion.recovered} more bookable minutes for
+                              another driver.
+                            </p>
+                            <button
+                              type="button"
+                              disabled={loading}
+                              onClick={() => setStartTime(suggestion.time)}
+                            >
+                              Use {suggestion.time} IST
+                            </button>
+                          </div>
+                        )}
                         {fits && (
                           <div className={styles.bookingTotal}>
                             <span>Rate before offers</span>

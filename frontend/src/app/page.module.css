@@ -50,3 +50,8 @@
 @media(max-width:1050px){.hero{gap:26px}.hero h1{font-size:56px}}
 @media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr);max-width:620px;gap:34px}.hero h1{font-size:64px}.heroLead{margin:18px 0 20px}.note{margin-top:18px}}
 @media(max-width:620px){.hero{padding-top:32px;padding-bottom:36px;gap:24px}.hero h1{font-size:clamp(41px,11.8vw,58px)}.heroLead{font-size:16px;line-height:1.5}.actions{gap:16px;font-size:13px}.actions a:first-child{padding:14px 18px;gap:12px}.navbar .navLinks a:nth-child(2){display:inline}.navbar{flex-wrap:wrap;gap:12px}.navLinks{flex-wrap:wrap}.shortcuts{margin-top:0}.shortcuts button{font-size:12px}.bookingPanel{padding:20px;min-width:0}.contentGrid,.listColumn,.spaceBody{min-width:0}.spaceBody{overflow-wrap:anywhere}.spaceCard{grid-template-columns:70px minmax(0,1fr)}.cardTopline{flex-wrap:wrap;gap:6px}}
+
+.suggestion{margin:14px 0;padding:16px;background:#e7f5da;color:#173c30;border-radius:12px;font-size:14px;line-height:1.5}
+.suggestion button{margin-top:10px;border:none;border-radius:24px;padding:11px 16px;background:#153f32;color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+.shell .suggestion button:focus-visible{outline-color:#a14b00}
+.actions a:not(:first-child){text-decoration:underline;text-underline-offset:5px}

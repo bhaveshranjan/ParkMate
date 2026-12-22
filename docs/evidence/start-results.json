@@ -1,0 +1,80 @@
+{
+  "unit": "minutes",
+  "minWindow": 10,
+  "maxWindow": 120,
+  "flex": 5,
+  "population": "All valid whole-minute starts in synthetic windows for the four stay lengths. Each case counted once.",
+  "rows": [
+    {
+      "length": 10,
+      "cases": 6216,
+      "moves": 1773,
+      "before": 446420,
+      "after": 455440,
+      "recovered": 9020,
+      "distances": [
+        4443,
+        384,
+        384,
+        384,
+        384,
+        237
+      ]
+    },
+    {
+      "length": 20,
+      "cases": 5151,
+      "moves": 1593,
+      "before": 334880,
+      "after": 343000,
+      "recovered": 8120,
+      "distances": [
+        3558,
+        344,
+        344,
+        344,
+        344,
+        217
+      ]
+    },
+    {
+      "length": 30,
+      "cases": 4186,
+      "moves": 1413,
+      "before": 243540,
+      "after": 250760,
+      "recovered": 7220,
+      "distances": [
+        2773,
+        304,
+        304,
+        304,
+        304,
+        197
+      ]
+    },
+    {
+      "length": 60,
+      "cases": 1891,
+      "moves": 873,
+      "before": 70720,
+      "after": 75240,
+      "recovered": 4520,
+      "distances": [
+        1018,
+        184,
+        184,
+        184,
+        184,
+        137
+      ]
+    }
+  ],
+  "totals": {
+    "cases": 17444,
+    "moves": 5652,
+    "before": 1095560,
+    "after": 1124440,
+    "recovered": 28880
+  }
+}

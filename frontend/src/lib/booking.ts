@@ -44,3 +44,65 @@ export function optionsFor(slots: Slot[], start: string) {
     : [];
   return { slot, options };
 }
+
+/** Minute offsets within one continuous opening. The original choice wins ties. */
+export function planStart(
+  windowMinutes: number,
+  offset: number,
+  length: number,
+  flex = 5,
+) {
+  if (
+    ![windowMinutes, offset, length, flex].every(Number.isSafeInteger) ||
+    windowMinutes > 1440 ||
+    length < durations[0] ||
+    flex < 0 ||
+    offset < 0 ||
+    offset + length > windowMinutes
+  )
+    return null;
+
+  const last = windowMinutes - length;
+  const lost = (minutes: number) => (minutes < durations[0] ? minutes : 0);
+  const waste = (start: number) => lost(start) + lost(last - start);
+  const initial = waste(offset);
+  let best = { start: offset, shift: 0, recovered: 0 };
+  if (!initial || last < durations[0]) return best;
+  // Ascending order breaks equal-distance ties in favour of the earlier start.
+  for (
+    let start = Math.max(0, offset - flex);
+    start <= Math.min(last, offset + flex);
+    start++
+  ) {
+    const shift = start - offset;
+    const recovered = initial - waste(start);
+    if (
+      recovered > best.recovered ||
+      (recovered === best.recovered && Math.abs(shift) < Math.abs(best.shift))
+    ) {
+      best = { start, shift, recovered };
+    }
+  }
+  return best;
+}
+
+/** bookingDays has already clipped the window to the selected day and the future. */
+export function slotSuggestion(
+  slot: Slot | undefined,
+  start: string,
+  duration: number,
+) {
+  if (!slot) return null;
+  const first = Math.ceil(Date.parse(slot.start) / minute);
+  const last = Math.floor(Date.parse(slot.end) / minute);
+  const choice = planStart(
+    last - first,
+    Date.parse(start) / minute - first,
+    duration,
+  );
+  if (!choice?.recovered) return null;
+  return {
+    ...choice,
+    time: indiaTime((first + choice.start) * minute).slice(11, 16),
+  };
+}

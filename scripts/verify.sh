@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export NEXT_TELEMETRY_DISABLED=1
+node scripts/check-starts.mjs
 # Use only a new loopback database with a random host port. No existing DB is reused.
 db=$(docker run --rm -d --platform linux/amd64 -p 127.0.0.1::5432 \
   -e POSTGRES_USER=parkmate -e POSTGRES_PASSWORD=only_for_ci \
@@ -26,6 +27,7 @@ docker exec "$db" pg_isready -h 127.0.0.1 -U parkmate -d parkmate_test
  npm run test:e2e
  node test/host-payouts.mjs
  node test/cashfree.mjs
+ PARKMATE_DISPOSABLE_PORT="$port" node ../scripts/check-two-drivers.mjs
 )
 (
  unset NODE_ENV DATABASE_URL
