@@ -39,7 +39,12 @@ export function loadEnvironment(
   if (nodeEnv === 'production') {
     const required =
       provider === 'stripe'
-        ? ['DATABASE_URL', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET']
+        ? [
+            'DATABASE_URL',
+            'STRIPE_SECRET_KEY',
+            'STRIPE_WEBHOOK_SECRET',
+            'JWT_SECRET',
+          ]
         : ['DATABASE_URL', 'JWT_SECRET'];
     const missing = required.filter((key) => !env[key]?.trim());
     if (missing.length) {
@@ -48,6 +53,9 @@ export function loadEnvironment(
       );
     }
 
+    if (env.JWT_SECRET === 'parkmate-development-secret-change-me') {
+      throw new Error('Production requires a unique JWT_SECRET');
+    }
     if (frontendOrigins.includes('*')) {
       throw new Error('FRONTEND_ORIGIN cannot be * in production');
     }

@@ -11,6 +11,17 @@ describe('AppController (e2e)', () => {
   let database: DatabaseService | undefined;
 
   beforeEach(async () => {
+    const db = new URL(
+      process.env.DATABASE_URL ?? 'postgresql://localhost/unspecified',
+    );
+    if (
+      !['localhost', '127.0.0.1'].includes(db.hostname) ||
+      !db.pathname.endsWith('_test')
+    ) {
+      throw new Error(
+        'Run e2e tests with a disposable local DATABASE_URL ending in _test',
+      );
+    }
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -82,6 +93,39 @@ describe('AppController (e2e)', () => {
         expect(body.spaceType).toBe('APARTMENT');
         expect(body.status).toBe('PUBLISHED');
       });
+
+    // Simulate an existing host's legacy spelling, without modifying their source data on read.
+    await database!.query(
+      "UPDATE parking_spaces SET city = 'banglore' WHERE id = $1",
+      [spaceId],
+    );
+    for (const city of [
+      'Bengaluru',
+      'Bangalore',
+      'BLR',
+      'Test Street',
+      '10115',
+    ]) {
+      const result = await request(app.getHttpServer())
+        .get('/api/spaces')
+        .query({ city, spaceType: 'APARTMENT' })
+        .expect(200);
+      expect(result.body).toContainEqual(
+        expect.objectContaining({ id: spaceId, city: 'Bengaluru' }),
+      );
+    }
+    for (const filters of [
+      { city: '%' },
+      { city: 'Bangalore', spaceType: 'OFFICE' },
+    ]) {
+      const result = await request(app.getHttpServer())
+        .get('/api/spaces')
+        .query(filters)
+        .expect(200);
+      expect(
+        result.body.some((row: { id: string }) => row.id === spaceId),
+      ).toBe(false);
+    }
   });
 
   it('prevents drivers from creating listings', async () => {
@@ -222,6 +266,34 @@ describe('AppController (e2e)', () => {
         endAt: bookingEnd.plus({ minutes: 10 }).toUTC().toISO()!,
       })
       .expect(201);
+
+    const other = await request(app.getHttpServer())
+      .post('/api/auth/register')
+      .send({
+        email: `phase3-test-other-${suffix}@example.com`,
+        password: 'other-driver-123',
+        displayName: 'Another driver',
+      })
+      .expect(201);
+    const reserve = (token: string, offset: number) =>
+      request(app.getHttpServer())
+        .post('/api/reservations/holds')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          spaceId,
+          startAt: bookingStart.plus({ minutes: offset }).toUTC().toISO(),
+          endAt: bookingStart
+            .plus({ minutes: offset + 10 })
+            .toUTC()
+            .toISO(),
+        });
+    // Exactly adjacent to the existing stay. Two drivers compete for the same gap.
+    const race = await Promise.all([
+      reserve(driver.body.accessToken, 30),
+      reserve(other.body.accessToken, 30),
+    ]);
+    expect(race.map((r) => r.status).sort((a, b) => a - b)).toEqual([201, 409]);
+    await reserve(other.body.accessToken, 40).expect(201);
   });
 
   afterEach(async () => {
@@ -238,7 +310,9 @@ describe('AppController (e2e)', () => {
       DELETE FROM parking_spaces
       WHERE owner_id IN (SELECT id FROM users WHERE email LIKE 'phase%-test-%')
       `);
-      await database.query("DELETE FROM users WHERE email LIKE 'phase%-test-%'");
+      await database.query(
+        "DELETE FROM users WHERE email LIKE 'phase%-test-%'",
+      );
     }
     await app.close();
   });

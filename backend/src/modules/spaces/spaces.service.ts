@@ -1,3 +1,4 @@
+import { cityLabel, cityTerms } from './location.js';
 import {
   ConflictException,
   Injectable,
@@ -52,7 +53,7 @@ export class SpacesService {
         input.description?.trim() || null,
         input.spaceType,
         input.addressLine1.trim(),
-        input.city.trim(),
+        cityLabel(input.city),
         input.postalCode.trim(),
         input.countryCode.trim(),
         input.timezone.trim(),
@@ -83,11 +84,15 @@ export class SpacesService {
     const result = await this.database.query<SpaceRow>(
       `${this.spaceSelect}
        WHERE status = 'PUBLISHED'
-         AND ($1::text IS NULL OR city ILIKE '%' || $1 || '%')
+         AND ($1::text = '' OR lower(trim(city)) = ANY($3::text[])
+           OR strpos(lower(city), $1) > 0
+           OR strpos(lower(address_line1), $1) > 0
+           OR strpos(lower(name), $1) > 0
+           OR postal_code = $1)
          AND ($2::space_type IS NULL OR space_type = $2::space_type)
        ORDER BY created_at DESC
        LIMIT 50`,
-      [query.city?.trim() || null, query.spaceType ?? null],
+      [query.city?.trim().toLowerCase() ?? '', query.spaceType ?? null, cityTerms(query.city)],
     );
 
     return result.rows.map((space) => this.toPublicSpace(space));
@@ -140,7 +145,7 @@ export class SpacesService {
         input.description === undefined ? existing.description : input.description.trim() || null,
         input.spaceType ?? existing.space_type,
         input.addressLine1?.trim() ?? existing.address_line1,
-        input.city?.trim() ?? existing.city,
+        input.city ? cityLabel(input.city) : existing.city,
         input.postalCode?.trim() ?? existing.postal_code,
         input.countryCode?.trim() ?? existing.country_code,
         input.timezone?.trim() ?? existing.timezone,
@@ -204,7 +209,7 @@ export class SpacesService {
       spaceType: space.space_type,
       status: space.status,
       addressLine1: space.address_line1,
-      city: space.city,
+      city: cityLabel(space.city),
       postalCode: space.postal_code,
       countryCode: space.country_code,
       timezone: space.timezone,
