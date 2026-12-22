@@ -11,6 +11,10 @@ Read the nearest package instructions and the relevant story under [docs/stories
 - Preserve the database overlap constraint, the offer counter lock and request-key checks. For competing drivers, require a single success. For a repeated request, return the original reservation only for the same driver and interval.
 - Keep hosts' source addresses intact. Add regression coverage for a new alias and for unrelated search terms. Never log tokens, webhook bodies, real user contact details or connection strings.
 
+## Flexible starts
+
+Keep suggestions optional. Preserve the selected duration when the driver edits an arrival. The picker may suggest a move of at most five minutes inside a single opening. A tie goes to the nearest start, then the earlier one. If the algorithm changes, first run `node scripts/check-starts.mjs` and inspect the independent comparison. Explain changes before regenerating the benchmark. Verify both drivers on the disposable database with the full suite. Do not convert simulated capacity into a claim about actual demand.
+
 ## Checks and delivery
 
 1. Write a regression for the observed issue. Run the affected package's `npm test`, `npm run lint` and `npm run build`.

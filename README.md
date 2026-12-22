@@ -6,6 +6,12 @@
 
 [![ParkMate with the twenty-minute Indiranagar example selected](docs/evidence/ParkMate-live.jpg)](https://parkmate-web-br.vercel.app/#demo)
 
+## Can a five-minute change fit a second driver?
+
+Open the [interactive planner](https://parkmate-web-br.vercel.app/planner). A 20-minute stay at 09:05 splits a half-hour opening into two unusable fragments. At 09:00 the same stay leaves ten minutes that a second driver can book. Choose **Fixed** to decline a move or adjust the arrival to explore another option.
+
+The server confirmed both stays in a [two-driver test](scripts/check-two-drivers.mjs). On 17,444 synthetic requests, 32.4% had a better start within five minutes. These are schedule calculations. [See the comparison, assumptions and limits](docs/evidence/validation.md).
+
 ## Try the booking rule in one minute
 
 1. Open the [interactive example](https://parkmate-web-br.vercel.app/#demo). The first Bengaluru opening runs from **09:30 to 09:50 IST**. At ₹60 per hour, those 20 minutes cost ₹20 before offers.

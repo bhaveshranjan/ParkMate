@@ -2,9 +2,13 @@
 
 **Bhavesh Ranjan · Solo project · 29 November–22 December 2026**
 
-[Interactive demo](https://parkmate-web-br.vercel.app/#demo) · [Application source](https://github.com/bhaveshranjan/ParkMate/tree/87cd1a48a59aca7439b4b12ad04837ca7653ef5d) · [Verified CI run](https://github.com/bhaveshranjan/ParkMate/actions/runs/50997717726) · [Daily model records](session-summary.csv)
+[Interactive demo](https://parkmate-web-br.vercel.app/#demo) · [Application source](https://github.com/bhaveshranjan/ParkMate/tree/c65878c55edba533bacc257b488d8945849e7369) · [Verified CI run](https://github.com/bhaveshranjan/ParkMate/actions/runs/51002444356) · [Daily model records](session-summary.csv)
 
-## Start with a twenty-minute gap
+## Start with the flexible arrival test
+
+Open the [planner](https://parkmate-web-br.vercel.app/planner). A five-minute shift turns two unusable gaps into a ten-minute slot without reducing the driver's stay. In an [isolated API test](../../scripts/check-two-drivers.mjs), another driver actually booked that slot. Two independent calculations agreed across **17,444 synthetic requests**. [Inspect the method, limits and screenshots](validation.md).
+
+## Try a twenty-minute gap
 
 A host has a gap from 09:30 to 09:50, then another opening at 10:40. A driver needs 20 minutes. ParkMate offers the earlier opening for ₹20 at an illustrative ₹60/hour. Increase the duration to an hour and the picker must skip to the later opening. The sample uses synthetic data. The deployed search and authenticated booking path use PostgreSQL.
 
@@ -55,16 +59,19 @@ The original [story](../stories/phase-7.md) described ten free bookings. The lat
 
 | Check | Result |
 | --- | --- |
-| Clean installs, lint and builds | Both packages passed locally and in [GitHub Actions](https://github.com/bhaveshranjan/ParkMate/actions/runs/50997717726) |
+| Clean installs, lint and builds | Both packages passed locally and in [GitHub Actions](https://github.com/bhaveshranjan/ParkMate/actions/runs/51002444356) |
 | API unit tests | 30 passed, including one test checking 200 seeded schedules |
 | API and PostGIS integration | 5 passed, including HTTP 201 and 409 in the two-driver race |
-| Frontend | 6 tests passed, including the sample-to-picker comparison |
+| Frontend | 10 tests passed, including the sample-to-picker comparison and flexible starts |
+| Two-driver journey | A second driver booked the newly available ten minutes. Both cancellations restored the original window. [CI run](https://github.com/bhaveshranjan/ParkMate/actions/runs/51002444356) |
 | Payment simulations | Host transfers and Cashfree passed on a disposable local database |
 | Deployment | Both staged builds passed checks before traffic moved. Public smoke test confirmed CORS, database health, matching city results and four ordered intervals on the first listing |
 | Browser | Tested booking and cancellation in the example, city changes, public listing lookup and a ten-minute quote. [Desktop](ParkMate-live.jpg) · [Mobile](ParkMate-mobile.jpg) |
 
 The initial API preview lacked production-only environment settings and could not start. The production domains stayed on the previous version while the production builds were tested separately. The staged API returned a healthy database status before promotion. No production credentials were copied into preview environments.
 
+The flexible-start release changed the frontend only. Its 26 staged source files matched the application commit. The homepage and planner returned HTTP 200 before promotion. The public Bengaluru picker retained the ₹18.67 quote for 20 minutes before and after accepting 09:00 instead of 09:05. At 16:50, the picker required an explicit change to ten minutes for a 17:00 close. The recalculated quote was ₹9.34. No hosted reservation was made.
+
 ## Limits and next validation
 
-Only one published listing was present at verification time. The demo offers three fixed scenarios. No live bank transfer or real-world parking fulfilment is claimed. The latest release check used simulated provider calls, not a new hosted card payment. The next useful study is to ask drivers to find a 20-minute opening unaided and compare completion time and failure rate with a host timetable. No results from such a study are claimed.
+One published listing was present at verification time. The demo offers three fixed scenarios. No live bank transfer or real-world parking fulfilment is claimed. The latest release check used simulated provider calls, not a new hosted card payment. A [short driver and host study](validation.md) is designed but has no independent results yet.

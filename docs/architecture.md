@@ -29,6 +29,10 @@ erDiagram
   RESERVATIONS ||--o| PAYOUT_TRANSFERS : settles
 ```
 
+## A voluntary change of start time
+
+The [interactive planner](../frontend/src/app/planner/page.tsx) and the listing picker use one [interval function](../frontend/src/lib/booking.ts). The picker clips availability to future whole minutes in the selected IST day. It evaluates at most eleven candidate starts within five minutes of the original. It ignores solutions outside the opening, keeps the stay length fixed and minimises time in fragments shorter than ten minutes. The driver chooses whether to accept. The API still sees an ordinary requested interval and revalidates it. The [two-driver check](../scripts/check-two-drivers.mjs) covers this boundary.
+
 ## Pricing and recovery
 
 - The transaction locks the driver's row while counting qualifying offers. Prices are in minor currency units. The service rounds fractional paise up for the stay and rounds partial refunds down. See the [policy](../backend/src/modules/reservations/booking-policy.ts).

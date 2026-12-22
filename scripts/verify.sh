@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export NEXT_TELEMETRY_DISABLED=1
 node scripts/check-starts.mjs
+node scripts/check-evidence.mjs
 # Use only a new loopback database with a random host port. No existing DB is reused.
 db=$(docker run --rm -d --platform linux/amd64 -p 127.0.0.1::5432 \
   -e POSTGRES_USER=parkmate -e POSTGRES_PASSWORD=only_for_ci \
