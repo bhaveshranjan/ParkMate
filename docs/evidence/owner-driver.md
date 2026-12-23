@@ -24,3 +24,7 @@ Use the local setup in the [README](../../README.md) and two separate browser pr
 [Visit scenarios](../../scripts/visit-scenarios.mjs) run through [the isolated test journey](../../scripts/check-two-drivers.mjs) as part of [the full suite](../../scripts/verify.sh). It checks privacy on both public routes, image validation and retrieval, pause and reopen, calendar edit conflicts, date closures, buffer enforcement, pricing changes, unrelated-account denial, early and duplicate reviews, code rejection and replay, an overdue visit, case replies and resolution. The fixture clock is adjusted only in a disposable local database. The [public check](../../scripts/smoke.mjs) reads public data without creating a user, booking or payment.
 
 Both packages passed lint and builds locally, with 30 API unit tests, five API integration tests and 11 frontend tests. The original 17,444 synthetic comparisons use zero handover minutes. They should not be extrapolated to hosts with buffers. Neither scheduled transfers nor the local payment simulations prove a real bank payout.
+
+## Hosted access check
+
+On Supabase with the dedicated server role, apply [the hosted grants](../../scripts/supabase-visit-access.sql) once after migration 010. This leaves browser roles without direct table access. Check search and the public review feed on the staged API before promotion because the health route alone does not test table permissions.
