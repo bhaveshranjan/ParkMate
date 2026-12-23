@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { apiFetch } from '../lib/api';
+import { replacesHours } from '../lib/booking';
 import { AreaMap } from './area-map';
 import s from './tools.module.css';
 
@@ -209,9 +210,7 @@ export function CalendarEditor({
           type="button"
           onClick={() => {
             if (
-              (rows.length > 1 ||
-                rows[0]?.weekday === 0 ||
-                rows[0]?.weekday === 6) &&
+              replacesHours(rows) &&
               !window.confirm(
                 'Replace all shifts with the first hours on Monday through Friday? This removes other shifts and weekend hours.',
               )

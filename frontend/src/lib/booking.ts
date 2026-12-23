@@ -135,3 +135,8 @@ export function slotSuggestion(
     time: indiaTime((first + choice.start) * minute).slice(11, 16),
   };
 }
+
+// ISO weekdays run from Monday (1) through Sunday (7).
+export function replacesHours(shifts: ReadonlyArray<{ weekday: number }>) {
+  return shifts.length > 1 || shifts.some(({ weekday }) => weekday >= 6);
+}

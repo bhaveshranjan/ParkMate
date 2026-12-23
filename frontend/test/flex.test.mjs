@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  replacesHours,
   allowedShift,
   misplacedPin,
   planStart,
@@ -92,4 +93,12 @@ test('hide pins far outside Bengaluru without altering other cities', () => {
   assert.equal(misplacedPin('BLR', { lat: 57, lng: 75 }), true);
   assert.equal(misplacedPin('Bengaluru', { lat: 12.98, lng: 77.6 }), false);
   assert.equal(misplacedPin('Mumbai', { lat: 19, lng: 72.85 }), false);
+});
+
+test('weekday preset warns before replacing Sunday, Saturday or multiple shifts', () => {
+  for (const weekday of [7, 6])
+    assert.equal(replacesHours([{ weekday }]), true);
+  assert.equal(replacesHours([{ weekday: 2 }, { weekday: 3 }]), true);
+  assert.equal(replacesHours([{ weekday: 5 }]), false);
+  assert.equal(replacesHours([]), false);
 });
