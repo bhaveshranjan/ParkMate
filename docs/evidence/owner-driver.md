@@ -7,7 +7,7 @@ The starting point was a simulated usability review of three owner and three dri
 ## Public checks without an account
 
 1. On the [planner](https://parkmate-web-br.vercel.app/planner), select Fixed at 09:05, then 30 minutes. The original build moved the arrival back to 09:00. The new build keeps 09:05 and explains the conflict. Reset and set five minutes between cars. A 20-minute stay now leaves too little time to fit another car. You can limit moves to earlier starts and choose a tolerance from zero to ten minutes.
-2. In [search](https://parkmate-web-br.vercel.app/#find), select a date, time, vehicle and duration. Try Bengaluru. Cards show a coarse area, price and any verified ratings. Use the map to mark a destination and sort by approximate straight-line distance. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Rounded positions cannot be used as precise directions. Identically positioned markers may overlap, so the list remains available.
+2. In [search](https://parkmate-web-br.vercel.app/#find), select a date, time, vehicle and duration. Try Bengaluru. Cards show a coarse area, price and any verified ratings. Use the map to mark a destination and sort by approximate straight-line distance. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The search and booking controls both honour Fixed, earlier-only and minute limits. Unknown vehicle size is explained separately. A coarse check suppresses pins far outside Bengaluru and warns about the mismatch without editing the listing. Other cities still need separate validation. Rounded positions cannot be used as precise directions. Identically positioned markers may overlap, so the list remains available.
 3. Compare one occupied hour at ₹60/hour to two hours across 20 days using the calculator. At the default 5% commission, the estimates are ₹57 per hour and ₹2,280 per month. Utilisation is an input. Recorded fees in the dashboard reflect transfer records, while the booking line estimates the fee before transfer.
 
 ## Reproduce a complete visit locally
@@ -23,7 +23,7 @@ Use the local setup in the [README](../../README.md) and two separate browser pr
 
 [Visit scenarios](../../scripts/visit-scenarios.mjs) run through [the isolated test journey](../../scripts/check-two-drivers.mjs) as part of [the full suite](../../scripts/verify.sh). It checks privacy on both public routes, image validation and retrieval, pause and reopen, calendar edit conflicts, date closures, buffer enforcement, pricing changes, unrelated-account denial, early and duplicate reviews, code rejection and replay, an overdue visit, case replies and resolution. The fixture clock is adjusted only in a disposable local database. The [public check](../../scripts/smoke.mjs) reads public data without creating a user, booking or payment.
 
-Both packages passed lint and builds locally, with 30 API unit tests, five API integration tests and 11 frontend tests. The original 17,444 synthetic comparisons use zero handover minutes. They should not be extrapolated to hosts with buffers. Neither scheduled transfers nor the local payment simulations prove a real bank payout.
+Both packages passed lint and builds locally, with 30 API unit tests, five API integration tests and 13 frontend tests. The original 17,444 synthetic comparisons use zero handover minutes. They should not be extrapolated to hosts with buffers. Neither scheduled transfers nor the local payment simulations prove a real bank payout.
 
 ## Hosted access check
 

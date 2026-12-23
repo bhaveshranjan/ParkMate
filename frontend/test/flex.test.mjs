@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planStart, slotSuggestion, toIso } from '../src/lib/booking.ts';
+import {
+  allowedShift,
+  misplacedPin,
+  planStart,
+  slotSuggestion,
+  toIso,
+} from '../src/lib/booking.ts';
 
 test('five minutes earlier joins two unusable fragments', () => {
   assert.deepEqual(planStart(30, 5, 20, 5), {
@@ -65,4 +71,25 @@ test('a fixed 09:05 arrival must not move to fit an incompatible stay', () => {
     shift: -5,
     recovered: 10,
   });
+});
+
+test('search and booking honour the requested direction and tolerance', () => {
+  const stamp = (t) => toIso('2026-12-30', t);
+  const slot = { start: stamp('09:00'), end: stamp('09:30') };
+  assert.equal(
+    slotSuggestion(slot, stamp('09:06'), 20, 0, 5, false)?.time,
+    '09:10',
+  );
+  assert.equal(slotSuggestion(slot, stamp('09:06'), 20, 0, 5, true), null);
+  assert.equal(slotSuggestion(slot, stamp('09:05'), 20, 0, 2), null);
+  assert.equal(slotSuggestion(slot, stamp('09:05'), 20, 0, 0), null);
+  assert.equal(allowedShift(-1, 0, false), false);
+  assert.equal(allowedShift(-2, 2, true), true);
+  assert.equal(allowedShift(1, 2, true), false);
+});
+
+test('hide pins far outside Bengaluru without altering other cities', () => {
+  assert.equal(misplacedPin('BLR', { lat: 57, lng: 75 }), true);
+  assert.equal(misplacedPin('Bengaluru', { lat: 12.98, lng: 77.6 }), false);
+  assert.equal(misplacedPin('Mumbai', { lat: 19, lng: 72.85 }), false);
 });

@@ -1,3 +1,20 @@
+// Coarse sanity checks only. Never replace a host’s location with a city centre.
+export function misplacedPin(city: string, area: { lat: number; lng: number }) {
+  const { lat, lng } = area;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return true;
+  if (/^(bengaluru|bangalore|banglore|bengalore|blr)$/i.test(city.trim()))
+    return Math.hypot(lat - 12.97, lng - 77.59) > 1;
+  return false;
+}
+
+export function allowedShift(
+  deltaMinutes: number,
+  flex: number,
+  earlierOnly: boolean,
+) {
+  return Math.abs(deltaMinutes) <= flex && (!earlierOnly || deltaMinutes <= 0);
+}
+
 export type Slot = { start: string; end: string };
 export const durations = [10, 20, 30, 60, 120, 180];
 export const pageDays = 28;
@@ -98,6 +115,8 @@ export function slotSuggestion(
   start: string,
   duration: number,
   buffer = 0,
+  flex = 5,
+  earlierOnly = false,
 ) {
   if (!slot) return null;
   const first = Math.ceil(Date.parse(slot.start) / minute);
@@ -106,8 +125,9 @@ export function slotSuggestion(
     last - first,
     Date.parse(start) / minute - first,
     duration,
-    5,
+    flex,
     buffer,
+    earlierOnly,
   );
   if (!choice?.recovered) return null;
   return {

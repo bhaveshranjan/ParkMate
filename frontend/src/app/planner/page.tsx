@@ -277,7 +277,7 @@ export default function Planner() {
       </div>
       <footer>
         Sandbox example · No reservation or payment. The booking picker suggests
-        changes of up to five minutes. You decide whether to accept.
+        changes up to your chosen limit. Select Fixed for no changes.
       </footer>
     </main>
   );

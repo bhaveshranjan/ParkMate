@@ -201,16 +201,29 @@ export function CalendarEditor({
       )}
       <div className={s.title}>
         <strong>Weekly hours · IST</strong>
+        <small>
+          Arrange to meet drivers for both entry and exit. Only the signed-in
+          host can confirm their codes.
+        </small>
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            if (
+              (rows.length > 1 ||
+                rows[0]?.weekday === 0 ||
+                rows[0]?.weekday === 6) &&
+              !window.confirm(
+                'Replace all shifts with the first hours on Monday through Friday? This removes other shifts and weekend hours.',
+              )
+            )
+              return;
             patch({
               windows: [1, 2, 3, 4, 5].map((weekday) => ({
                 ...(rows[0] ?? windowFor(1)),
                 weekday,
               })),
-            })
-          }
+            });
+          }}
         >
           Use first hours Mon–Fri
         </button>

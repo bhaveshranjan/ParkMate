@@ -17,6 +17,7 @@ import {
   pageDays,
   shiftDate,
   slotSuggestion,
+  misplacedPin,
   toIso,
   type Slot,
 } from '../lib/booking';
@@ -34,6 +35,7 @@ import { VisitTools, SupportQueue, Reviews } from './visits';
 import {
   allTimes,
   Filters,
+  Flexibility,
   Quote,
   Terms,
   MapResults,
@@ -377,7 +379,14 @@ export default function Home() {
   const { slot, options } = optionsFor(slots, startAt);
   const fits = options.includes(duration);
   const suggestion = fits
-    ? slotSuggestion(slot, startAt, duration, selectedSpace?.bufferMinutes)
+    ? slotSuggestion(
+        slot,
+        startAt,
+        duration,
+        selectedSpace?.bufferMinutes,
+        criteria.flex,
+        criteria.earlierOnly,
+      )
     : null;
   const hasDates = days.some((day) => day.slots.length);
   function chooseSlot(interval: Slot) {
@@ -832,6 +841,17 @@ export default function Home() {
         setError('Availability must end after it starts.');
         return;
       }
+      if (
+        misplacedPin(hostForm.city, {
+          lat: Number(hostForm.latitude),
+          lng: Number(hostForm.longitude),
+        })
+      ) {
+        setError(
+          'The entrance pin is far outside the listed city. Check your city and tap the correct entrance on the map.',
+        );
+        return;
+      }
       const { hourlyRate, ...listing } = hostForm;
       const space = await apiFetch<Space>(
         '/spaces',
@@ -874,7 +894,12 @@ export default function Home() {
     (space) => !match || match.ids.includes(space.id),
   );
   if (reference)
-    visible.sort((a, b) => km(reference, a.area) - km(reference, b.area));
+    visible.sort(
+      (a, b) =>
+        Number(misplacedPin(a.city, a.area)) -
+          Number(misplacedPin(b.city, b.area)) ||
+        km(reference, a.area) - km(reference, b.area),
+    );
   const choose = (space: Space, alternative?: string) => {
     const target = match?.criteria;
     void loadAvailability(
@@ -1053,26 +1078,54 @@ export default function Home() {
             setReference={setReference}
           />
         )}
-        {!finding && match && Object.keys(match.alternatives).length > 0 && (
-          <div className={ui.box}>
-            <strong>
-              Other starts on {match.criteria.date} · {match.criteria.length}{' '}
-              minutes
-            </strong>
-            <div className={ui.row}>
-              {spaces
-                .filter((p) => match.alternatives[p.id])
-                .map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => choose(p, match.alternatives[p.id])}
-                  >
-                    {p.name} · {match.alternatives[p.id]} IST
-                  </button>
-                ))}
+        {!finding &&
+          match?.criteria.size &&
+          spaces.some((p) => p.vehicleFit === 'Ask host') && (
+            <div className={ui.soft} role="status">
+              <strong>
+                Vehicle size unknown ·{' '}
+                {spaces.filter((p) => p.vehicleFit === 'Ask host').length}
+              </strong>
+              <small>
+                These hosts haven’t specified capacity. We’ve excluded them from
+                confirmed size matches.
+              </small>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = { ...criteria, size: '' };
+                  setCriteria(next);
+                  resetBooking();
+                  void runSearch(city, spaceType, next);
+                }}
+              >
+                Search all vehicle sizes
+              </button>
             </div>
-          </div>
-        )}
+          )}
+        {!finding &&
+          match &&
+          match.criteria === criteria &&
+          Object.keys(match.alternatives).length > 0 && (
+            <div className={ui.box}>
+              <strong>
+                Other starts on {match.criteria.date} · {match.criteria.length}{' '}
+                minutes
+              </strong>
+              <div className={ui.row}>
+                {spaces
+                  .filter((p) => match.alternatives[p.id])
+                  .map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => choose(p, match.alternatives[p.id])}
+                    >
+                      {p.name} · {match.alternatives[p.id]} IST
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
         <div className={styles.contentGrid}>
           <div className={styles.listColumn} aria-busy={finding}>
             {finding ? (
@@ -1136,7 +1189,14 @@ export default function Home() {
                       {space.bufferMinutes} min between cars · Entrance after
                       confirmation
                     </p>
-                    {reference && (
+                    {misplacedPin(space.city, space.area) && (
+                      <p>
+                        <strong>
+                          Pin outside the listed city. Location unconfirmed.
+                        </strong>
+                      </p>
+                    )}
+                    {reference && !misplacedPin(space.city, space.area) && (
                       <p>
                         ≈ {km(reference, space.area).toFixed(1)} km
                         straight-line
@@ -1202,6 +1262,12 @@ export default function Home() {
                   {selectedSpace.city} · IST · {selectedSpace.bufferMinutes} min
                   between cars
                 </p>
+                {misplacedPin(selectedSpace.city, selectedSpace.area) && (
+                  <p role="alert" className={ui.soft}>
+                    This pin is outside the listed city. Check with the host
+                    before relying on this location.
+                  </p>
+                )}
                 {availabilityError ? (
                   <p role="alert">{availabilityError}</p>
                 ) : !availability ? (
@@ -1339,6 +1405,13 @@ export default function Home() {
                                   ? 'That start time has passed. Select an available time above.'
                                   : 'Select a time above or enter a start with at least 10 minutes free.'}
                         </p>
+                        <div className={ui.soft}>
+                          <Flexibility value={criteria} change={setCriteria} />
+                          <small>
+                            Changing flexibility never moves your booking
+                            automatically.
+                          </small>
+                        </div>
                         {suggestion && (
                           <div className={styles.suggestion}>
                             <p>

@@ -3,6 +3,8 @@ import { useState, useEffect } from 'react';
 import { apiFetch } from '../lib/api';
 import {
   toIso,
+  allowedShift,
+  misplacedPin,
   indiaTime,
   shiftDate,
   durations,
@@ -12,18 +14,28 @@ import { AreaMap, type Point } from './area-map';
 import s from './tools.module.css';
 
 type Listing = {
+  city: string;
   area: Point;
   vehicleFit: string;
   hourlyRateMinor: number;
   id: string;
   name: string;
 };
-type Criteria = { date: string; time: string; length: number; size: string };
+type Criteria = {
+  date: string;
+  time: string;
+  length: number;
+  size: string;
+  flex: number;
+  earlierOnly: boolean;
+};
 export const allTimes: Criteria = {
   date: '',
   time: '09:00',
   length: 20,
   size: '',
+  flex: 5,
+  earlierOnly: false,
 };
 export type Match = {
   criteria: Criteria;
@@ -32,6 +44,46 @@ export type Match = {
 };
 const sizes = ['Bike', 'Compact', 'Sedan', 'SUV'];
 const money = (v: number) => '₹' + (v / 100).toFixed(2);
+export function Flexibility({
+  value,
+  change,
+}: {
+  value: Criteria;
+  change: (c: Criteria) => void;
+}) {
+  return (
+    <div className={s.grid}>
+      <label>
+        Arrival flexibility
+        <select
+          value={value.flex}
+          onChange={(e) => change({ ...value, flex: Number(e.target.value) })}
+        >
+          {Array.from({ length: 11 }, (_, i) => (
+            <option key={i} value={i}>
+              {i === 0 ? 'Fixed' : 'Up to ' + i + ' min'}
+            </option>
+          ))}
+        </select>
+      </label>
+      {value.flex > 0 && (
+        <label>
+          Suggest starts
+          <select
+            value={value.earlierOnly ? 'earlier' : 'both'}
+            onChange={(e) =>
+              change({ ...value, earlierOnly: e.target.value === 'earlier' })
+            }
+          >
+            <option value="both">Earlier or later</option>
+            <option value="earlier">Earlier only</option>
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function Filters({
   value,
   change,
@@ -94,6 +146,7 @@ export function Filters({
           </select>
         </label>
       </div>
+      <Flexibility value={value} change={change} />
       <small>
         Choose a date to check availability. Selecting a vehicle excludes
         listings with unknown capacity. Size is host-declared.
@@ -131,7 +184,15 @@ export async function findMatches(spaces: Listing[], criteria: Criteria) {
               Math.floor(Date.parse(slot.end) / 60000) * 60000 - length * 60000;
           if (hi < lo) continue;
           const start = Math.max(lo, Math.min(hi, target));
-          if (Math.abs(start - target) < Math.abs(best - target)) best = start;
+          if (
+            allowedShift(
+              (start - target) / 60000,
+              criteria.flex,
+              criteria.earlierOnly,
+            ) &&
+            Math.abs(start - target) < Math.abs(best - target)
+          )
+            best = start;
         }
         if (best === target) ids.push(b.id);
         else if (Number.isFinite(best))
@@ -152,6 +213,17 @@ export function MapResults({
   setReference: (p: Point | null) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const pins = spaces.flatMap((b, i) =>
+    misplacedPin(b.city, b.area)
+      ? []
+      : [
+          {
+            ...b.area,
+            id: b.id,
+            label: i + 1 + ' · ' + money(b.hourlyRateMinor) + '/hr',
+          },
+        ],
+  );
   return (
     <div className={s.soft}>
       <div className={s.title}>
@@ -163,20 +235,23 @@ export function MapResults({
           {open ? 'Hide map' : 'Show map'}
         </button>
       </div>
+      {pins.length < spaces.length && (
+        <small role="status">
+          Hidden pins · {spaces.length - pins.length}. The coordinates don’t
+          match the listed city. Distance is unavailable for these spaces.
+        </small>
+      )}
       {open && (
         <>
           <small>
-            Tap a marker for availability or tap the map to set your destination
-            and sort by approximate straight-line distance. Tiles from
-            OpenStreetMap. Exact entrances are private.
+            {pins.length
+              ? 'Tap a marker for availability or tap the map to set your destination and sort by approximate straight-line distance.'
+              : 'City overview only. No usable pins for these results.'}{' '}
+            Tiles from OpenStreetMap. Exact entrances are private.
           </small>
           <AreaMap
             pins={[
-              ...spaces.map((b, i) => ({
-                ...b.area,
-                id: b.id,
-                label: i + 1 + ' · ' + money(b.hourlyRateMinor) + '/hr',
-              })),
+              ...pins,
               ...(reference
                 ? [{ ...reference, id: 'dest', label: 'Destination' }]
                 : []),
@@ -184,7 +259,11 @@ export function MapResults({
             onSelect={(id) => {
               if (id !== 'dest') choose(id);
             }}
-            onPick={(p) => setReference({ lat: p.lat, lng: p.lng })}
+            onPick={
+              pins.length
+                ? (p) => setReference({ lat: p.lat, lng: p.lng })
+                : undefined
+            }
           />
           {reference && (
             <button type="button" onClick={() => setReference(null)}>
