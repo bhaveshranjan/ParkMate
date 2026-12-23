@@ -14,6 +14,8 @@ assert.ok(html.includes('href="/planner"'), 'Missing planner link');
 const planner = await (await get(web+'/planner')).text();
 assert.ok(planner.includes('Suggested arrival') && planner.includes('09:05') && planner.includes('09:00'), 'Missing flexible start example');
 console.log('Planner and its example passed.');
+assert.ok(html.includes('What could you earn?') && html.includes('When do you need parking?'));
+assert.ok(planner.includes('Custom flexibility'));
 const json = async route => (await get(api+'/api'+route)).json();
 const health = await json('/health');
 assert.equal(health.status,'ok');
@@ -23,6 +25,12 @@ const [list, a, b] = await Promise.all(['/spaces','/spaces?city=Bengaluru','/spa
 assert.deepEqual(ids(a),ids(b),'City alias results differ');
 console.log('Demo, API, CORS and database passed. Published listings:',list.length,'Bengaluru:',a.length);
 if (list.length) {
+  for (const item of [...list,await json('/spaces/'+list[0].id)]) {
+    for (const field of ['addressLine1','description','latitude','longitude','ownerId']) assert.ok(!(field in item),'Public card leaked a protected field');
+    assert.ok(Number.isFinite(item.area.lat)&&Number.isFinite(item.area.lng));
+  }
+  assert.ok(Array.isArray(await json('/spaces/'+list[0].id+'/reviews')));
+  console.log('Public list and detail privacy and review feed passed.');
   const from = Date.now();
   const params = new URLSearchParams({from:new Date(from).toISOString(),to:new Date(from+28*86400000).toISOString()});
   const result = await json('/spaces/'+list[0].id+'/availability?'+params);

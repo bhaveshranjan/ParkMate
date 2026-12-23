@@ -1,0 +1,500 @@
+'use client';
+import { useState, useEffect } from 'react';
+import { apiFetch } from '../lib/api';
+import { AreaMap } from './area-map';
+import s from './tools.module.css';
+
+const days = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+const windowFor = (weekday: number) => ({
+  weekday,
+  startLocal: '09:00',
+  endLocal: '17:00',
+});
+export const emptyCalendar = {
+  windows: [windowFor(1)],
+  closed: [] as string[],
+  paused: false,
+  vehicleFit: 'Ask host',
+  bufferMinutes: 0,
+  photo: '',
+  publicArea: '',
+};
+type Calendar = typeof emptyCalendar & { version?: number };
+const money = (n: number) => '₹' + (n / 100).toFixed(2);
+export function Earnings({ rate }: { rate?: string }) {
+  const [amount, setAmount] = useState('60'),
+    [hours, setHours] = useState('2'),
+    [daysOpen, setDaysOpen] = useState('20');
+  const hourly = Math.max(0, Math.round(Number(rate ?? amount) * 100));
+  const gross = hourly * Math.min(24, Math.max(0, Number(hours))),
+    fee = Math.floor(gross * 0.05);
+  const net = gross - fee;
+  return (
+    <div className={s.soft}>
+      <h3>What could you earn?</h3>
+      <div className={s.grid}>
+        {rate === undefined && (
+          <label>
+            Hourly rate (₹)
+            <input
+              type="number"
+              min="0"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </label>
+        )}
+        <label>
+          Booked hours per day
+          <input
+            type="number"
+            min="0"
+            max="24"
+            value={hours}
+            onChange={(e) => setHours(e.target.value)}
+          />
+        </label>
+        <label>
+          Days per month
+          <input
+            type="number"
+            min="0"
+            max="31"
+            value={daysOpen}
+            onChange={(e) => setDaysOpen(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className={s.row}>
+        <strong className={s.money}>{money(net)} / day</strong>
+        <span>·</span>
+        <strong>
+          {money(net * Math.min(31, Math.max(0, +daysOpen)))} / month
+        </strong>
+      </div>
+      <small>
+        {money(gross)} gross per day less {money(fee)} estimated fee at 5%.
+        Illustrative earnings before refunds, assuming one booking each day.
+        Sandbox only.
+      </small>
+    </div>
+  );
+}
+async function shrink(file: File) {
+  if (
+    file.size > 8000000 ||
+    !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
+  )
+    throw Error('Choose a JPG, PNG or WebP under 8 MB.');
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    for (const size of [720, 540, 360, 240]) {
+      const scale = Math.min(1, size / Math.max(image.width, image.height));
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas
+        .getContext('2d')!
+        .drawImage(image, 0, 0, canvas.width, canvas.height);
+      const result = canvas.toDataURL('image/jpeg', 0.72);
+      if (result.length < 85000) return result;
+    }
+    throw Error('Choose a smaller image.');
+  } finally {
+    image.close();
+  }
+}
+export function CalendarEditor({
+  value: v,
+  change,
+  editing = false,
+}: {
+  value: Calendar;
+  change: (v: Calendar) => void;
+  editing?: boolean;
+}) {
+  const [day, setDay] = useState(''),
+    [error, setError] = useState('');
+  function patch(data: Partial<Calendar>) {
+    change({ ...v, ...data });
+  }
+  const rows = v.windows;
+  return (
+    <div className={s.box}>
+      <div className={s.grid}>
+        <label>
+          Public neighbourhood
+          <input
+            value={v.publicArea}
+            maxLength={55}
+            placeholder="Area only, no street number"
+            onChange={(e) => patch({ publicArea: e.target.value })}
+          />
+        </label>
+        <label>
+          Largest vehicle that fits
+          <select
+            value={v.vehicleFit}
+            onChange={(e) => patch({ vehicleFit: e.target.value })}
+          >
+            {['Ask host', 'Bike', 'Compact', 'Sedan', 'SUV'].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Time between cars
+          <select
+            value={v.bufferMinutes}
+            onChange={(e) => patch({ bufferMinutes: +e.target.value })}
+          >
+            {[0, 5, 10, 15, 20, 30, 60].map((t) => (
+              <option key={t} value={t}>
+                {t} min
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label>
+        Public bay photo · optional
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setError('');
+            try {
+              patch({ photo: await shrink(file) });
+            } catch {
+              setError('Choose a readable JPG, PNG or WebP up to 8 MB.');
+            }
+          }}
+        />
+      </label>
+      <small>
+        Use a photo of the bay only. Avoid faces, plates, house numbers and
+        access codes. The browser resizes it and removes location metadata.
+      </small>
+      {error && <div className={s.error}>{error}</div>}
+      {v.photo && (
+        <>
+          <div
+            role="img"
+            aria-label="Public bay preview"
+            className={s.photo}
+            style={{ backgroundImage: 'url(' + v.photo + ')' }}
+          />
+          <button type="button" onClick={() => patch({ photo: '' })}>
+            Remove photo
+          </button>
+        </>
+      )}
+      <div className={s.title}>
+        <strong>Weekly hours · IST</strong>
+        <button
+          type="button"
+          onClick={() =>
+            patch({
+              windows: [1, 2, 3, 4, 5].map((weekday) => ({
+                ...(rows[0] ?? windowFor(1)),
+                weekday,
+              })),
+            })
+          }
+        >
+          Use first hours Mon–Fri
+        </button>
+      </div>
+      {rows.map((w, i) => {
+        const update = (data: Partial<typeof w>) =>
+          patch({
+            windows: rows.map((r, j) => (j === i ? { ...w, ...data } : r)),
+          });
+        return (
+          <div className={s.row} key={i}>
+            <label>
+              Weekday
+              <select
+                value={w.weekday}
+                onChange={(e) => update({ weekday: +e.target.value })}
+              >
+                {days.map((d, k) => (
+                  <option key={d} value={k + 1}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Available from
+              <input
+                type="time"
+                step={60}
+                required
+                value={w.startLocal}
+                onChange={(e) => update({ startLocal: e.target.value })}
+              />
+            </label>
+            <label>
+              Available until
+              <input
+                type="time"
+                step={60}
+                required
+                value={w.endLocal}
+                onChange={(e) => update({ endLocal: e.target.value })}
+              />
+            </label>
+            {rows.length > 1 && (
+              <button
+                type="button"
+                aria-label={'Remove shift ' + (i + 1)}
+                onClick={() =>
+                  patch({ windows: rows.filter((_, k) => k !== i) })
+                }
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <div className={s.row}>
+        <button
+          type="button"
+          disabled={rows.length >= 50}
+          onClick={() =>
+            patch({
+              windows: rows.concat(
+                windowFor(((rows.at(-1)?.weekday ?? 0) % 7) + 1),
+              ),
+            })
+          }
+        >
+          + Add shift
+        </button>
+      </div>
+      <div className={s.row}>
+        <label>
+          Close a specific date
+          <input
+            type="date"
+            value={day}
+            onFocus={(e) => {
+              e.currentTarget.min = new Date(Date.now() + 19800000)
+                .toISOString()
+                .slice(0, 10);
+            }}
+            onChange={(e) => setDay(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!day}
+          onClick={() => {
+            patch({ closed: [...new Set([...v.closed, day])].sort() });
+            setDay('');
+          }}
+        >
+          Block day
+        </button>
+      </div>
+      <div className={s.row}>
+        {v.closed.map((d) => (
+          <button
+            type="button"
+            key={d}
+            onClick={() => patch({ closed: v.closed.filter((x) => x !== d) })}
+          >
+            {d} · Reopen ×
+          </button>
+        ))}
+      </div>
+      {editing && (
+        <label>
+          New bookings
+          <select
+            value={v.paused ? 'paused' : 'open'}
+            onChange={(e) => patch({ paused: e.target.value === 'paused' })}
+          >
+            <option value="open">Accept bookings</option>
+            <option value="paused">Pause listing</option>
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+type Bay = { id: string; name: string; paused: boolean; status: string };
+function BayTools({
+  bay,
+  token,
+  refresh,
+}: {
+  bay: Bay;
+  token: string;
+  refresh: () => void;
+}) {
+  const [calendar, setCalendar] = useState<Calendar>(),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false),
+    [count, setCount] = useState(0);
+  async function load() {
+    setBusy(true);
+    setError('');
+    try {
+      const { upcoming, ...data } = await apiFetch<
+        Calendar & { upcoming: number }
+      >('/spaces/' + bay.id + '/calendar', {}, token);
+      setCount(upcoming);
+      setCalendar({ ...data, photo: data.photo || '' });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function save() {
+    setBusy(true);
+    setError('');
+    try {
+      await apiFetch(
+        '/spaces/' + bay.id + '/availability',
+        { method: 'PUT', body: JSON.stringify(calendar) },
+        token,
+      );
+      if (bay.status === 'DRAFT')
+        await apiFetch(
+          '/spaces/' + bay.id + '/publish',
+          { method: 'POST' },
+          token,
+        );
+      setCalendar(undefined);
+      refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className={s.item}>
+      <div className={s.title}>
+        <strong>
+          {bay.name} · {bay.paused ? 'Paused' : bay.status}
+        </strong>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => (calendar ? setCalendar(undefined) : void load())}
+        >
+          {calendar ? 'Discard edits' : 'Manage calendar'}
+        </button>
+      </div>
+      {calendar && (
+        <>
+          <p>
+            {count} current or upcoming bookings and holds. Changes affect new
+            reservations only. Honour existing bookings even on blocked dates.
+          </p>
+          <CalendarEditor editing value={calendar} change={setCalendar} />
+          <button
+            type="button"
+            className={s.primary}
+            disabled={busy}
+            onClick={save}
+          >
+            {bay.status === 'DRAFT' ? 'Save & publish' : 'Save calendar'}
+          </button>
+        </>
+      )}
+      {error && (
+        <div role="alert" className={s.error}>
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+export function Bays({
+  token,
+  onSaved,
+}: {
+  token: string;
+  onSaved: () => void;
+}) {
+  const [bays, setBays] = useState<Bay[]>([]),
+    [reload, bump] = useState(0),
+    [error, setError] = useState('');
+  useEffect(() => {
+    let current = true;
+    apiFetch<Bay[]>('/spaces/mine', {}, token)
+      .then((rows) => {
+        if (current) setBays(rows);
+      })
+      .catch(() => {
+        if (current) setError('Could not load your spaces.');
+      });
+    return () => {
+      current = false;
+    };
+  }, [token, reload]);
+  return (
+    <div className={s.box}>
+      <h3>Your spaces</h3>
+      {error ||
+        (!bays.length
+          ? 'Published spaces and drafts will appear here.'
+          : 'Edit hours, block a date, update photos or pause new bookings.')}
+      {bays.map((b) => (
+        <BayTools
+          key={b.id}
+          bay={b}
+          token={token}
+          refresh={() => {
+            bump((r) => r + 1);
+            onSaved();
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+export function PinPicker({
+  lat,
+  lng,
+  pick,
+}: {
+  lat: string;
+  lng: string;
+  pick: (lat: string, lng: string) => void;
+}) {
+  return (
+    <div className={s.box}>
+      <strong>Private entrance pin</strong>
+      <small>
+        Zoom and tap the map or enter coordinates. Public search shows a rounded
+        area. Only a confirmed driver sees the precise entrance and private
+        notes during booking access.
+      </small>
+      <AreaMap
+        pins={
+          lat && lng && Math.abs(+lat) <= 90 && Math.abs(+lng) <= 180
+            ? [{ lat: +lat, lng: +lng, label: 'Entrance', id: 'point' }]
+            : []
+        }
+        onPick={(p) => pick(p.lat.toFixed(6), p.lng.toFixed(6))}
+      />
+    </div>
+  );
+}

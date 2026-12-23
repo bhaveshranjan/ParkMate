@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Put, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Roles } from '../auth/decorators/roles.decorator.js';
 import { UserRole } from '../auth/auth.types.js';
 import type { AuthenticatedRequest } from '../auth/auth.types.js';
@@ -24,6 +33,13 @@ export class AvailabilityController {
     return this.availability.getFreeIntervals(spaceId, from, to);
   }
 
+  @Get(':spaceId/calendar')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.HOST)
+  calendar(@Param('spaceId') id: string, @Req() req: AuthenticatedRequest) {
+    return this.availabilityManagement.calendar(id, req.user);
+  }
+
   @Put(':spaceId/availability')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOST, UserRole.ADMIN)
@@ -32,6 +48,10 @@ export class AvailabilityController {
     @Req() request: AuthenticatedRequest,
     @Body() input: ReplaceAvailabilityDto,
   ) {
-    return this.availabilityManagement.replaceWindows(spaceId, request.user, input);
+    return this.availabilityManagement.replaceWindows(
+      spaceId,
+      request.user,
+      input,
+    );
   }
 }

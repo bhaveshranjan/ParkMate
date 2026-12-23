@@ -21,6 +21,13 @@ import { ReservationsService } from './reservations.service.js';
 export class ReservationsController {
   constructor(private readonly reservations: ReservationsService) {}
 
+  @Post('quote')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.DRIVER)
+  quote(@Req() req: AuthenticatedRequest, @Body() input: CreateHoldDto) {
+    return this.reservations.quote(req.user, input);
+  }
+
   @Post('holds')
   createHold(
     @Req() request: AuthenticatedRequest,

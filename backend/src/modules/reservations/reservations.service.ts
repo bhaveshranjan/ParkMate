@@ -23,6 +23,8 @@ interface SpaceRow {
   id: string;
   owner_id: string;
   hourly_rate_minor: number;
+  calendar_version: number;
+  paused: boolean;
   currency_code: string;
   status: 'DRAFT' | 'PUBLISHED' | 'SUSPENDED' | 'ARCHIVED';
 }
@@ -73,6 +75,13 @@ interface RefundRow {
   status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
 }
 
+const offerCount = `SELECT COUNT(*)::text AS count FROM reservations
+           WHERE driver_id = $1 AND (list_price_minor > price_minor OR is_free_booking)
+             AND status NOT IN ('EXPIRED','PAYMENT_FAILED')
+             AND (status <> 'CANCELLED' OR is_free_booking OR EXISTS (
+               SELECT 1 FROM payments p WHERE p.reservation_id = reservations.id
+               AND p.status IN ('SUCCEEDED', 'REFUNDED', 'PARTIALLY_REFUNDED')
+             ))`;
 @Injectable()
 export class ReservationsService {
   constructor(
@@ -81,6 +90,37 @@ export class ReservationsService {
     private readonly payments: PaymentsService,
   ) {}
 
+  async quote(driver: AuthenticatedUser, input: CreateHoldDto) {
+    const start = new Date(input.startAt),
+      end = new Date(input.endAt);
+    this.validateRange(start, end);
+    const r = await this.database.query<SpaceRow>(
+      "select hourly_rate_minor,currency_code from parking_spaces where id=$1 and status='PUBLISHED' and not paused",
+      [input.spaceId],
+    );
+    if (!r.rowCount) throw new NotFoundException('Space unavailable');
+    const space = r.rows[0];
+    const list = Math.ceil(
+      (space.hourly_rate_minor * (end.getTime() - start.getTime())) / 3600000,
+    );
+    const offers = await this.database.query(offerCount, [driver.sub]);
+    const min = process.env.PAYMENT_PROVIDER === 'cashfree_sandbox' ? 100 : 0;
+    const amount = bookingPrice(
+      list,
+      Number(offers.rows[0].count),
+      space.currency_code,
+      min,
+    );
+    if (!amount.isFreeBooking && amount.priceMinor < min)
+      throw new BadRequestException('Minimum paid booking is ₹1.');
+    return {
+      ...amount,
+      list,
+      refundPercent: cancellationRefundPercent(
+        (start.getTime() - Date.now()) / 60000,
+      ),
+    };
+  }
   async createHold(
     driver: AuthenticatedUser,
     input: CreateHoldDto,
@@ -116,7 +156,7 @@ export class ReservationsService {
     await this.expireStaleHolds();
 
     const spaceResult = await this.database.query<SpaceRow>(
-      `SELECT id, owner_id, hourly_rate_minor, currency_code, status
+      `SELECT id, owner_id, hourly_rate_minor, currency_code, status, calendar_version, paused
        FROM parking_spaces
        WHERE id = $1`,
       [input.spaceId],
@@ -126,7 +166,7 @@ export class ReservationsService {
     if (space?.owner_id === driver.sub) {
       throw new BadRequestException('You cannot book your own parking space');
     }
-    if (!space || space.status !== 'PUBLISHED') {
+    if (!space || space.paused || space.status !== 'PUBLISHED') {
       throw new NotFoundException('Published parking space not found');
     }
 
@@ -168,16 +208,43 @@ export class ReservationsService {
            WHERE status = 'HOLD' AND hold_expires_at <= now()`,
         );
 
-        const offers = await client.query<{ count: string }>(
-          `SELECT COUNT(*)::text AS count FROM reservations
-           WHERE driver_id = $1 AND (list_price_minor > price_minor OR is_free_booking)
-             AND status NOT IN ('EXPIRED','PAYMENT_FAILED')
-             AND (status <> 'CANCELLED' OR is_free_booking OR EXISTS (
-               SELECT 1 FROM payments p WHERE p.reservation_id = reservations.id
-               AND p.status IN ('SUCCEEDED', 'REFUNDED', 'PARTIALLY_REFUNDED')
-             ))`,
-          [driver.sub],
+        // Serialise buffered holds and calendar edits per space after the driver lock.
+        const locked = await client.query(
+          'SELECT calendar_version,paused,status,hourly_rate_minor,buffer_minutes FROM parking_spaces WHERE id=$1 FOR UPDATE',
+          [space.id],
         );
+        const fresh = locked.rows[0];
+        if (
+          !fresh ||
+          fresh.paused ||
+          fresh.status !== 'PUBLISHED' ||
+          fresh.calendar_version !== space.calendar_version ||
+          fresh.hourly_rate_minor !== space.hourly_rate_minor
+        )
+          throw new ConflictException('Space changed. Refresh availability.');
+        if (fresh.buffer_minutes) {
+          const busy = await client.query(
+            `SELECT r.id FROM reservations r LEFT JOIN parking_visits v on r.id=v.reservation_id
+          WHERE parking_space_id=$1 AND status in ('HOLD','CONFIRMED','ACTIVE','COMPLETED')
+          AND start_at<$3::timestamptz+make_interval(mins=>$4::int) AND greatest(end_at,v.departed_at)>$2::timestamptz-make_interval(mins=>$4::int)
+          AND NOT (driver_id=$5 AND idempotency_key IS NOT NULL AND idempotency_key is not distinct from $6)`,
+            [
+              space.id,
+              startAt,
+              endAt,
+              fresh.buffer_minutes,
+              driver.sub,
+              normalizedKey ?? null,
+            ],
+          );
+          if (busy.rowCount)
+            throw new ConflictException(
+              'Space needs handover time. Refresh availability.',
+            );
+        }
+        const offers = await client.query<{ count: string }>(offerCount, [
+          driver.sub,
+        ]);
         const provider = process.env.PAYMENT_PROVIDER ?? 'stripe';
         const minimumCharge = provider === 'cashfree_sandbox' ? 100 : 0;
         const { isFreeBooking, priceMinor } = bookingPrice(
@@ -186,6 +253,8 @@ export class ReservationsService {
           space.currency_code,
           minimumCharge,
         );
+        if (input.expectedMinor != null && priceMinor !== input.expectedMinor)
+          throw new ConflictException('Price changed. Review the quote again.');
         if (!isFreeBooking && priceMinor < minimumCharge) {
           throw new BadRequestException(
             'Choose a longer stay. The minimum paid booking is ₹1.',

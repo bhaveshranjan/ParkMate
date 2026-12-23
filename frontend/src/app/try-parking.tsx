@@ -44,7 +44,7 @@ export default function TryParking() {
         ))}
       </div>
       <div className={s.spot}>
-        <strong>{sample.area}</strong>
+        <strong>{sample.area} · Example</strong>
         <span>₹{sample.rate} / hour</span>
       </div>
       <div className={s.cells} aria-hidden="true">

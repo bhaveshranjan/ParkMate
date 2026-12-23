@@ -12,6 +12,15 @@ import { UpdateSpaceDto } from './dto/update-space.dto.js';
 import { ListingStatus, SpaceType } from './space.types.js';
 
 interface SpaceRow {
+  public_area?: string;
+  vehicle_fit?: string;
+  paused?: boolean;
+  buffer_minutes?: number;
+  photo?: string;
+  stars?: number;
+  review_count?: number;
+  calendar_version?: number;
+
   id: string;
   owner_id: string;
   name: string;
@@ -63,13 +72,13 @@ export class SpacesService {
       ],
     );
 
-    return this.toPublicSpace(result.rows[0]);
+    return this.toOwnerSpace(result.rows[0]);
   }
 
   async findPublishedById(id: string) {
     const result = await this.database.query<SpaceRow>(
       `${this.spaceSelect}
-       WHERE id = $1 AND status = 'PUBLISHED'`,
+       WHERE id = $1 AND status = 'PUBLISHED' AND NOT paused`,
       [id],
     );
     const space = result.rows[0];
@@ -77,25 +86,29 @@ export class SpacesService {
       throw new NotFoundException('Published parking space not found');
     }
 
-    return this.toPublicSpace(space);
+    return this.card(space);
   }
 
   async listPublished(query: ListSpacesQueryDto) {
     const result = await this.database.query<SpaceRow>(
       `${this.spaceSelect}
-       WHERE status = 'PUBLISHED'
+       WHERE status = 'PUBLISHED' AND NOT paused
          AND ($1::text = '' OR lower(trim(city)) = ANY($3::text[])
            OR strpos(lower(city), $1) > 0
-           OR strpos(lower(address_line1), $1) > 0
+           OR strpos(lower(public_area), $1) > 0
            OR strpos(lower(name), $1) > 0
            OR postal_code = $1)
          AND ($2::space_type IS NULL OR space_type = $2::space_type)
        ORDER BY created_at DESC
        LIMIT 50`,
-      [query.city?.trim().toLowerCase() ?? '', query.spaceType ?? null, cityTerms(query.city)],
+      [
+        query.city?.trim().toLowerCase() ?? '',
+        query.spaceType ?? null,
+        cityTerms(query.city),
+      ],
     );
 
-    return result.rows.map((space) => this.toPublicSpace(space));
+    return result.rows.map((space) => this.card(space));
   }
 
   async findOwned(owner: AuthenticatedUser) {
@@ -106,7 +119,7 @@ export class SpacesService {
       [owner.sub],
     );
 
-    return result.rows.map((space) => this.toPublicSpace(space));
+    return result.rows.map((space) => this.toOwnerSpace(space));
   }
 
   async update(id: string, owner: AuthenticatedUser, input: UpdateSpaceDto) {
@@ -142,7 +155,9 @@ export class SpacesService {
       [
         id,
         input.name?.trim() ?? existing.name,
-        input.description === undefined ? existing.description : input.description.trim() || null,
+        input.description === undefined
+          ? existing.description
+          : input.description.trim() || null,
         input.spaceType ?? existing.space_type,
         input.addressLine1?.trim() ?? existing.address_line1,
         input.city ? cityLabel(input.city) : existing.city,
@@ -155,7 +170,7 @@ export class SpacesService {
       ],
     );
 
-    return this.toPublicSpace(updated.rows[0]);
+    return this.toOwnerSpace(updated.rows[0]);
   }
 
   async publish(id: string, owner: AuthenticatedUser) {
@@ -174,10 +189,12 @@ export class SpacesService {
     );
     const space = result.rows[0];
     if (!space) {
-      throw new NotFoundException('Parking space not found or cannot be published');
+      throw new NotFoundException(
+        'Parking space not found or cannot be published',
+      );
     }
 
-    return this.toPublicSpace(space);
+    return this.toOwnerSpace(space);
   }
 
   private readonly spaceSelect = `
@@ -185,7 +202,9 @@ export class SpacesService {
            address_line1, city, postal_code, country_code, timezone,
            ST_Y(location::geometry) AS latitude,
            ST_X(location::geometry) AS longitude,
-           hourly_rate_minor, created_at, updated_at
+           hourly_rate_minor, created_at, updated_at, public_area,vehicle_fit,buffer_minutes,paused,calendar_version,photo,
+           (select round(avg(v.stars),1) from parking_visits v join reservations r on r.id=v.reservation_id where r.parking_space_id=parking_spaces.id) stars,
+           (select count(v.stars) from parking_visits v join reservations r on r.id=v.reservation_id where r.parking_space_id=parking_spaces.id) review_count
     FROM parking_spaces`;
 
   private ownerPredicate(owner: AuthenticatedUser) {
@@ -196,14 +215,48 @@ export class SpacesService {
     return owner.role === UserRole.ADMIN ? [id] : [id, owner.sub];
   }
 
-  private toPublicSpace(space: SpaceRow) {
+  private card(space: SpaceRow) {
+    // Only a coarse grid cell leaves the server before booking.
+    return {
+      id: space.id,
+      name: space.name,
+      spaceType: space.space_type,
+      status: space.status,
+      city: cityLabel(space.city),
+      area: {
+        lat: Math.round(space.latitude * 100) / 100,
+        lng: Math.round(space.longitude * 100) / 100,
+      },
+      publicArea: space.public_area,
+      vehicleFit: space.vehicle_fit,
+      bufferMinutes: space.buffer_minutes,
+      photo: space.photo,
+      rating: space.stars ? Number(space.stars) : null,
+      reviewCount: Number(space.review_count),
+      hourlyRateMinor: space.hourly_rate_minor,
+    };
+  }
+
+  async reviews(id: string) {
+    const result = await this.database.query(
+      `SELECT v.stars,v.review FROM parking_visits v JOIN reservations r ON r.id=v.reservation_id
+    JOIN parking_spaces s ON s.id=r.parking_space_id WHERE s.id=$1 AND s.status='PUBLISHED' AND NOT s.paused AND v.stars IS NOT NULL
+    ORDER BY v.departed_at DESC LIMIT 20`,
+      [id],
+    );
+    return result.rows;
+  }
+
+  private toOwnerSpace(space: SpaceRow) {
     if (!space) {
       throw new ConflictException('Space could not be created');
     }
 
     return {
-      id: space.id,
       ownerId: space.owner_id,
+      ...this.card(space),
+      paused: space.paused,
+      calendarVersion: space.calendar_version,
       name: space.name,
       description: space.description,
       spaceType: space.space_type,

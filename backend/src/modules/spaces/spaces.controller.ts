@@ -35,6 +35,11 @@ export class SpacesController {
     return this.spaces.findOwned(request.user);
   }
 
+  @Get(':spaceId/reviews')
+  reviews(@Param('spaceId') id: string) {
+    return this.spaces.reviews(id);
+  }
+
   @Get(':spaceId')
   getPublished(@Param('spaceId') spaceId: string) {
     return this.spaces.findPublishedById(spaceId);
@@ -61,7 +66,10 @@ export class SpacesController {
   @Post(':spaceId/publish')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.HOST, UserRole.ADMIN)
-  publish(@Param('spaceId') spaceId: string, @Req() request: AuthenticatedRequest) {
+  publish(
+    @Param('spaceId') spaceId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
     return this.spaces.publish(spaceId, request.user);
   }
 }

@@ -22,6 +22,26 @@ import {
 } from '../lib/booking';
 import TryParking from './try-parking';
 import styles from './page.module.css';
+import ui from './tools.module.css';
+import {
+  Bays,
+  CalendarEditor,
+  PinPicker,
+  emptyCalendar,
+  Earnings,
+} from './host-tools';
+import { VisitTools, SupportQueue, Reviews } from './visits';
+import {
+  allTimes,
+  Filters,
+  Quote,
+  Terms,
+  MapResults,
+  km,
+  findMatches,
+  type Match,
+} from './discover';
+import type { Point } from './area-map';
 
 type Role = 'DRIVER' | 'HOST';
 type SpaceType = 'APARTMENT' | 'OFFICE' | 'DRIVEWAY' | 'GARAGE' | 'OTHER';
@@ -38,7 +58,13 @@ type Space = {
   description: string | null;
   spaceType: SpaceType;
   status: string;
-  addressLine1: string;
+  area: Point;
+  publicArea: string;
+  photo: string | null;
+  vehicleFit: string;
+  bufferMinutes: number;
+  rating: number | null;
+  reviewCount: number;
   city: string;
   postalCode: string;
   countryCode: string;
@@ -177,7 +203,7 @@ const emptyListing = {
   longitude: '',
   hourlyRate: '',
 };
-const defaultSchedule = { weekday: 1, startLocal: '09:00', endLocal: '17:00' };
+const defaultSchedule = emptyCalendar;
 
 type CashfreeFactory = (args: { mode: 'sandbox' }) => {
   checkout(args: {
@@ -278,6 +304,10 @@ export default function Home() {
       : window.localStorage.getItem('parkmate.accessToken'),
   );
   const [user, setUser] = useState<User | null>(null);
+  const [criteria, setCriteria] = useState(allTimes);
+  const [match, setMatch] = useState<Match>();
+  const [reference, setReference] = useState<Point | null>(null);
+  const [hostVersion, setHostVersion] = useState(0);
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [finding, setFinding] = useState(true);
   const [failedSearch, setFailedSearch] = useState(false);
@@ -346,7 +376,9 @@ export default function Home() {
   const slots = days.find((day) => day.date === date)?.slots ?? [];
   const { slot, options } = optionsFor(slots, startAt);
   const fits = options.includes(duration);
-  const suggestion = fits ? slotSuggestion(slot, startAt, duration) : null;
+  const suggestion = fits
+    ? slotSuggestion(slot, startAt, duration, selectedSpace?.bufferMinutes)
+    : null;
   const hasDates = days.some((day) => day.slots.length);
   function chooseSlot(interval: Slot) {
     setDate(indiaTime(Date.parse(interval.start)).slice(0, 10));
@@ -459,7 +491,7 @@ export default function Home() {
     }
   }
 
-  async function runSearch(place: string, kind: string) {
+  async function runSearch(place: string, kind: string, filters = allTimes) {
     const request = ++searchRequest.current;
     setFinding(true);
     setFailedSearch(false);
@@ -470,7 +502,11 @@ export default function Home() {
       const results = await apiFetch<Space[]>(
         `/spaces${params.size ? `?${params}` : ''}`,
       );
-      if (request === searchRequest.current) setSpaces(results);
+      const matches = await findMatches(results, filters);
+      if (request === searchRequest.current) {
+        setSpaces(results);
+        setMatch(matches);
+      }
     } catch {
       if (request === searchRequest.current) {
         setSpaces([]);
@@ -485,10 +521,14 @@ export default function Home() {
     event.preventDefault();
     setError('');
     resetBooking();
-    void runSearch(city, spaceType);
+    void runSearch(city, spaceType, criteria);
   }
 
-  async function loadAvailability(space: Space, nextDate = today()) {
+  async function loadAvailability(
+    space: Space,
+    nextDate = today(),
+    desired?: typeof allTimes,
+  ) {
     const request = ++availabilityRequest.current;
     setSelectedSpace(space);
     setAvailabilityError('');
@@ -512,7 +552,11 @@ export default function Home() {
       );
       setNow(current);
       setAvailability(result);
-      if (first) chooseSlot(first.slots[0]);
+      if (desired?.date) {
+        setDate(desired.date);
+        setStartTime(desired.time);
+        setDuration(desired.length);
+      } else if (first) chooseSlot(first.slots[0]);
     } catch {
       if (request === availabilityRequest.current)
         setAvailabilityError('Could not load available times. Try again.');
@@ -591,6 +635,7 @@ export default function Home() {
       );
       await loadAccountData(token, user);
       if (selectedSpace) await loadAvailability(selectedSpace);
+      void runSearch(city, spaceType, criteria);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -710,7 +755,7 @@ export default function Home() {
     }
   }
 
-  async function reserveSelected() {
+  async function reserveSelected(expectedMinor?: number) {
     if (!token) {
       resetAuth();
       window.location.hash = 'account';
@@ -735,12 +780,19 @@ export default function Home() {
           headers: {
             'Idempotency-Key': `web-${Date.now()}-${Math.random().toString(16).slice(2)}`,
           },
-          body: JSON.stringify({ spaceId: selectedSpace.id, startAt, endAt }),
+          body: JSON.stringify({
+            spaceId: selectedSpace.id,
+            startAt,
+            endAt,
+            expectedMinor,
+          }),
         },
         token,
       );
+      void runSearch(city, spaceType, criteria);
       if (reservation.isFreeBooking) {
         resetBooking();
+        window.location.hash = 'reservations';
         setMessage('Booking confirmed. Your discount covered the full price.');
         if (user) await loadAccountData(token, user);
         return;
@@ -776,7 +828,7 @@ export default function Home() {
     try {
       setLoading(true);
       setError('');
-      if (schedule.startLocal >= schedule.endLocal) {
+      if (schedule.windows.some((w) => w.startLocal >= w.endLocal)) {
         setError('Availability must end after it starts.');
         return;
       }
@@ -796,11 +848,13 @@ export default function Home() {
       );
       await apiFetch(
         `/spaces/${space.id}/availability`,
-        { method: 'PUT', body: JSON.stringify({ windows: [schedule] }) },
+        { method: 'PUT', body: JSON.stringify(schedule) },
         token,
       );
       await apiFetch(`/spaces/${space.id}/publish`, { method: 'POST' }, token);
       setMessage('Listing published. Drivers can now discover it.');
+      setHostVersion((v) => v + 1);
+      setCriteria(allTimes);
       setHostForm(emptyListing);
       setSchedule(defaultSchedule);
       setCity('');
@@ -816,6 +870,22 @@ export default function Home() {
     }
   }
 
+  const visible = spaces.filter(
+    (space) => !match || match.ids.includes(space.id),
+  );
+  if (reference)
+    visible.sort((a, b) => km(reference, a.area) - km(reference, b.area));
+  const choose = (space: Space, alternative?: string) => {
+    const target = match?.criteria;
+    void loadAvailability(
+      space,
+      target?.date || today(),
+      target?.date
+        ? { ...target, time: alternative || target.time }
+        : undefined,
+    );
+    document.getElementById('booking')?.scrollIntoView({ block: 'nearest' });
+  };
   return (
     <main className={styles.shell}>
       {(message || error) && (
@@ -913,6 +983,7 @@ export default function Home() {
             next available time in IST.
           </p>
         </div>
+        <Filters value={criteria} change={setCriteria} />
         <form className={styles.searchBar} onSubmit={searchSpaces}>
           <label>
             <span>Where</span>
@@ -953,7 +1024,7 @@ export default function Home() {
               setCity('Bengaluru');
               setSpaceType('');
               resetBooking();
-              void runSearch('Bengaluru', '');
+              void runSearch('Bengaluru', '', criteria);
             }}
           >
             Try Bengaluru
@@ -964,12 +1035,44 @@ export default function Home() {
               setCity('');
               setSpaceType('');
               resetBooking();
+              setCriteria(allTimes);
               void runSearch('', '');
             }}
           >
             Show all spaces
           </button>
         </div>
+        {!finding && visible.length > 0 && (
+          <MapResults
+            spaces={visible}
+            choose={(id) => {
+              const a = visible.find((v) => v.id === id);
+              if (a) choose(a);
+            }}
+            reference={reference}
+            setReference={setReference}
+          />
+        )}
+        {!finding && match && Object.keys(match.alternatives).length > 0 && (
+          <div className={ui.box}>
+            <strong>
+              Other starts on {match.criteria.date} · {match.criteria.length}{' '}
+              minutes
+            </strong>
+            <div className={ui.row}>
+              {spaces
+                .filter((p) => match.alternatives[p.id])
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => choose(p, match.alternatives[p.id])}
+                  >
+                    {p.name} · {match.alternatives[p.id]} IST
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
         <div className={styles.contentGrid}>
           <div className={styles.listColumn} aria-busy={finding}>
             {finding ? (
@@ -979,27 +1082,36 @@ export default function Home() {
                 <h3>Couldn’t load spaces</h3>
                 <button
                   className={styles.textButton}
-                  onClick={() => void runSearch(city, spaceType)}
+                  onClick={() => void runSearch(city, spaceType, criteria)}
                 >
                   Try again
                 </button>
               </div>
-            ) : spaces.length ? (
-              spaces.map((space) => (
+            ) : visible.length ? (
+              visible.map((space, i) => (
                 <article
                   className={`${styles.spaceCard} ${selectedSpace?.id === space.id ? styles.selectedCard : ''}`}
                   key={space.id}
                 >
-                  <div className={styles.spaceVisual}>
-                    <span>
-                      {space.spaceType === 'APARTMENT'
-                        ? 'APT'
-                        : space.spaceType === 'OFFICE'
-                          ? 'OFF'
-                          : 'P'}
-                    </span>
-                    <div className={styles.visualLines} />
-                  </div>
+                  {space.photo ? (
+                    <div
+                      className={ui.photo}
+                      role="img"
+                      aria-label={space.name + ' parking photo'}
+                      style={{ backgroundImage: 'url(' + space.photo + ')' }}
+                    />
+                  ) : (
+                    <div className={styles.spaceVisual}>
+                      <span>
+                        {space.spaceType === 'APARTMENT'
+                          ? 'APT'
+                          : space.spaceType === 'OFFICE'
+                            ? 'OFF'
+                            : 'P'}
+                      </span>
+                      <div className={styles.visualLines} />
+                    </div>
+                  )}
                   <div className={styles.spaceBody}>
                     <div className={styles.cardTopline}>
                       <span className={styles.tag}>{space.spaceType}</span>
@@ -1008,18 +1120,50 @@ export default function Home() {
                         <small>/hr</small>
                       </strong>
                     </div>
-                    <h3>{space.name}</h3>
+                    <h3>
+                      {i + 1}. {space.name}
+                    </h3>
                     <p>
-                      {space.addressLine1}, {space.city}
+                      {[space.publicArea, space.city]
+                        .filter(Boolean)
+                        .join(', ')}{' '}
+                      ·{' '}
+                      {space.vehicleFit === 'Ask host'
+                        ? 'Vehicle fit unspecified'
+                        : 'Up to ' + space.vehicleFit}
+                    </p>
+                    <p>
+                      {space.bufferMinutes} min between cars · Entrance after
+                      confirmation
+                    </p>
+                    {reference && (
+                      <p>
+                        ≈ {km(reference, space.area).toFixed(1)} km
+                        straight-line
+                      </p>
+                    )}
+                    <Reviews
+                      count={space.reviewCount}
+                      id={space.id}
+                      rating={space.rating}
+                    />
+                    <p>
+                      {match?.criteria.date && (
+                        <strong>
+                          {match.criteria.time} IST ·{' '}
+                          {formatMoney(
+                            Math.ceil(
+                              (space.hourlyRateMinor * match.criteria.length) /
+                                60,
+                            ),
+                          )}{' '}
+                          before offers
+                        </strong>
+                      )}
                     </p>
                     <button
                       className={styles.textButton}
-                      onClick={() => {
-                        void loadAvailability(space);
-                        document
-                          .getElementById('booking')
-                          ?.scrollIntoView({ block: 'nearest' });
-                      }}
+                      onClick={() => choose(space)}
                     >
                       See availability <span>↗</span>
                     </button>
@@ -1031,7 +1175,9 @@ export default function Home() {
                 <span className={styles.emptyIcon}>⌖</span>
                 <h3>No spaces match this search</h3>
                 <p>
-                  Try another area, show all spaces or explore the booking demo.
+                  {spaces.length
+                    ? 'No listing fits all selected vehicle and time requirements. Clear the filters or try another date.'
+                    : 'No published listing for this location and space type. Try another area or show all spaces. Demo locations are illustrative.'}
                 </p>
               </div>
             )}
@@ -1053,7 +1199,8 @@ export default function Home() {
                   </button>
                 </div>
                 <p className={styles.muted}>
-                  {selectedSpace.city} · {selectedSpace.timezone}
+                  {selectedSpace.city} · IST · {selectedSpace.bufferMinutes} min
+                  between cars
                 </p>
                 {availabilityError ? (
                   <p role="alert">{availabilityError}</p>
@@ -1225,19 +1372,30 @@ export default function Home() {
                             </p>
                           </div>
                         )}
-                        <button
-                          className={styles.primaryButtonWide}
-                          disabled={loading || !fits || user?.role === 'HOST'}
-                          onClick={reserveSelected}
-                        >
-                          {loading
-                            ? 'Preparing hold…'
-                            : user?.role === 'HOST'
+                        {fits && <Terms start={startAt} />}
+                        {token && user?.role === 'DRIVER' && fits ? (
+                          <Quote
+                            key={selectedSpace.id + startAt + endAt + user.id}
+                            token={token}
+                            spaceId={selectedSpace.id}
+                            startAt={startAt}
+                            endAt={endAt}
+                            reserve={reserveSelected}
+                            busy={loading}
+                          />
+                        ) : (
+                          <button
+                            className={styles.primaryButtonWide}
+                            disabled={loading || !fits || !!user}
+                            onClick={() => reserveSelected()}
+                          >
+                            {user?.role === 'HOST'
                               ? 'Use a driver account to reserve'
                               : user
-                                ? 'Reserve this space'
+                                ? 'Choose an available stay'
                                 : 'Sign in to reserve'}
-                        </button>
+                          </button>
+                        )}
                       </>
                     )}
                   </>
@@ -1432,6 +1590,14 @@ export default function Home() {
                         {expired ? 'EXPIRED' : reservation.status}
                       </span>
                       <h3>{reservation.spaceName ?? 'Parking space'}</h3>
+                      {token && user?.role === 'DRIVER' && (
+                        <VisitTools
+                          id={reservation.id}
+                          name={reservation.driverName}
+                          token={token}
+                          role={user.role}
+                        />
+                      )}
                       <p>
                         {reservation.city ?? 'Location pending'} ·{' '}
                         {new Date(reservation.startAt).toLocaleString('en-IN', {
@@ -1570,7 +1736,7 @@ export default function Home() {
           {hostEarnings && (
             <p className={styles.helpText}>
               Pending transfers {formatMoney(hostEarnings.summary.pendingMinor)}{' '}
-              · Platform fees{' '}
+              · Fees on transfer records{' '}
               {formatMoney(hostEarnings.summary.platformFeeMinor)}
             </p>
           )}
@@ -1600,6 +1766,22 @@ export default function Home() {
                     <div>
                       <span className={styles.tag}>{reservation.status}</span>
                       <h3>{reservation.spaceName ?? 'Parking space'}</h3>
+                      {token && user?.role === 'HOST' && (
+                        <VisitTools
+                          id={reservation.id}
+                          name={reservation.driverName}
+                          token={token}
+                          role={user.role}
+                        />
+                      )}
+                      <small>
+                        Gross {formatMoney(reservation.listPriceMinor)} ·
+                        estimated fee{' '}
+                        {formatMoney(
+                          reservation.platformFeeMinor ??
+                            Math.floor(reservation.listPriceMinor * 0.05),
+                        )}
+                      </small>
                       <p>
                         {reservation.driverName ??
                           reservation.driverEmail ??
@@ -1679,6 +1861,12 @@ export default function Home() {
         </section>
       )}
 
+      {!user && (
+        <section className={styles.section}>
+          <Earnings />
+        </section>
+      )}
+      {user?.role === 'ADMIN' && token && <SupportQueue token={token} />}
       {user?.role === 'HOST' && (
         <section className={styles.section} id="host">
           <div className={styles.sectionHeading}>
@@ -1691,12 +1879,30 @@ export default function Home() {
               you choose.
             </p>
           </div>
-          <form className={styles.hostForm} onSubmit={createHostSpace}>
+          {token && (
+            <Bays
+              key={hostVersion}
+              token={token}
+              onSaved={() => {
+                setMessage('Calendar saved. Existing bookings are unchanged.');
+                resetBooking();
+                void runSearch(city, spaceType, criteria);
+              }}
+            />
+          )}
+          <form
+            key={hostVersion}
+            className={styles.hostForm}
+            onSubmit={createHostSpace}
+          >
             <div className={styles.formIntro}>
               <span className={styles.stepNumber}>01</span>
               <div>
                 <h3>Create a listing</h3>
-                <p>Tell drivers what they’ll find.</p>
+                <p>
+                  The listing name and neighbourhood are public. Keep your
+                  street address, codes and gate details out of public fields.
+                </p>
               </div>
             </div>
             <div className={styles.formFields}>
@@ -1730,7 +1936,7 @@ export default function Home() {
                 </select>
               </label>
               <label className={`${styles.field} ${styles.fullField}`}>
-                <span>Description</span>
+                <span>Private arrival instructions</span>
                 <textarea
                   value={hostForm.description}
                   onChange={(event) =>
@@ -1739,11 +1945,11 @@ export default function Home() {
                       description: event.target.value,
                     })
                   }
-                  placeholder="Covered, easy access, suitable for a small car…"
+                  placeholder="Gate B, collect a visitor pass at reception"
                 />
               </label>
               <label className={styles.field}>
-                <span>Address</span>
+                <span>Private street address</span>
                 <input
                   required
                   value={hostForm.addressLine1}
@@ -1796,6 +2002,16 @@ export default function Home() {
                   }
                 />
               </label>
+              <div style={{ gridColumn: '1/-1' }}>
+                <Earnings rate={hostForm.hourlyRate} />
+                <PinPicker
+                  lat={hostForm.latitude}
+                  lng={hostForm.longitude}
+                  pick={(latitude, longitude) =>
+                    setHostForm((prev) => ({ ...prev, latitude, longitude }))
+                  }
+                />
+              </div>
               <label className={styles.field}>
                 <span>Parking latitude</span>
                 <input
@@ -1827,8 +2043,7 @@ export default function Home() {
                 />
               </label>
               <p className={styles.helpText}>
-                Drop a pin on the parking entrance in your maps app and copy its
-                coordinates.
+                Set a pin above or enter the exact coordinates here.
               </p>
             </div>
             <div className={styles.formIntro}>
@@ -1838,50 +2053,7 @@ export default function Home() {
                 <p>We’ll show the free gaps inside this window.</p>
               </div>
             </div>
-            <div className={styles.scheduleFields}>
-              <label className={styles.field}>
-                <span>Weekday</span>
-                <select
-                  value={schedule.weekday}
-                  onChange={(event) =>
-                    setSchedule({
-                      ...schedule,
-                      weekday: Number(event.target.value),
-                    })
-                  }
-                >
-                  <option value={1}>Monday</option>
-                  <option value={2}>Tuesday</option>
-                  <option value={3}>Wednesday</option>
-                  <option value={4}>Thursday</option>
-                  <option value={5}>Friday</option>
-                  <option value={6}>Saturday</option>
-                  <option value={7}>Sunday</option>
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>Available from</span>
-                <input
-                  type="time"
-                  required
-                  value={schedule.startLocal}
-                  onChange={(event) =>
-                    setSchedule({ ...schedule, startLocal: event.target.value })
-                  }
-                />
-              </label>
-              <label className={styles.field}>
-                <span>Available until</span>
-                <input
-                  type="time"
-                  required
-                  value={schedule.endLocal}
-                  onChange={(event) =>
-                    setSchedule({ ...schedule, endLocal: event.target.value })
-                  }
-                />
-              </label>
-            </div>
+            <CalendarEditor value={schedule} change={setSchedule} />
             <button
               className={styles.primaryButtonWide}
               disabled={loading}

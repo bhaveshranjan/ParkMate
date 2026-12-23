@@ -92,6 +92,21 @@ describe('AppController (e2e)', () => {
       .expect(({ body }) => {
         expect(body.spaceType).toBe('APARTMENT');
         expect(body.status).toBe('PUBLISHED');
+        for (const key of [
+          'ownerId',
+          'latitude',
+          'longitude',
+          'addressLine1',
+          'description',
+          'entryNotes',
+        ])
+          expect(body).not.toHaveProperty(key);
+        expect(body.area).toEqual(
+          expect.objectContaining({
+            lat: expect.any(Number),
+            lng: expect.any(Number),
+          }),
+        );
       });
 
     // Simulate an existing host's legacy spelling, without modifying their source data on read.
@@ -99,13 +114,7 @@ describe('AppController (e2e)', () => {
       "UPDATE parking_spaces SET city = 'banglore' WHERE id = $1",
       [spaceId],
     );
-    for (const city of [
-      'Bengaluru',
-      'Bangalore',
-      'BLR',
-      'Test Street',
-      '10115',
-    ]) {
+    for (const city of ['Bengaluru', 'Bangalore', 'BLR', '10115']) {
       const result = await request(app.getHttpServer())
         .get('/api/spaces')
         .query({ city, spaceType: 'APARTMENT' })
@@ -115,6 +124,7 @@ describe('AppController (e2e)', () => {
       );
     }
     for (const filters of [
+      { city: 'Test Street' },
       { city: '%' },
       { city: 'Bangalore', spaceType: 'OFFICE' },
     ]) {

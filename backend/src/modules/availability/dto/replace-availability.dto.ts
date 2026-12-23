@@ -1,6 +1,12 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsOptional,
+  IsIn,
+  IsBoolean,
+  MaxLength,
+  ArrayMaxSize,
+  IsDateString,
   IsInt,
   IsNotEmpty,
   IsString,
@@ -30,7 +36,26 @@ export class AvailabilityWindowInput {
 }
 
 export class ReplaceAvailabilityDto {
+  @IsOptional() @IsInt() @Min(0) version?: number;
+  @IsOptional() @IsBoolean() paused?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(60) bufferMinutes?: number;
+  @IsOptional()
+  @IsIn(['Bike', 'Compact', 'Sedan', 'SUV', 'Ask host'])
+  vehicleFit?: string;
+  @IsOptional() @IsString() @MaxLength(55) publicArea?: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(85000)
+  @Matches(/^(?:data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*)?$/)
+  photo?: string;
+  @IsOptional()
   @IsArray()
+  @ArrayMaxSize(180)
+  @IsDateString({ strict: true }, { each: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { each: true })
+  closed?: string[];
+  @IsArray()
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => AvailabilityWindowInput)
   windows!: AvailabilityWindowInput[];

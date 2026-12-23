@@ -1,3 +1,4 @@
+import { checkVisits } from './visit-scenarios.mjs';
 // End-to-end contract between the actual web picker and the compiled Nest API.
 // Run only inside scripts/verify.sh with its dedicated disposable PostGIS instance.
 import assert from 'node:assert/strict';
@@ -151,6 +152,20 @@ try {
   console.log(
     'Two drivers passed. 09:05 baseline left no bookable gap. 09:00 allowed a second confirmed stay. Both cancellations restored all 30 minutes.',
   );
+  await checkVisits({
+    call,
+    id,
+    host,
+    first,
+    next,
+    at,
+    weekday,
+    day,
+    endpoint,
+    slots,
+    reserve,
+    resolve,
+  });
 } finally {
   await app.close();
 }

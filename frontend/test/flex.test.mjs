@@ -52,3 +52,17 @@ test('rounds inward and never crosses the selected interval or the IST boundary'
   assert.equal(slotSuggestion(slot, stamp('23:45'), 20), null);
   assert.equal(slotSuggestion(undefined, '', 20), null);
 });
+
+test('a fixed 09:05 arrival must not move to fit an incompatible stay', () => {
+  assert.equal(planStart(30, 5, 30, 0), null);
+  assert.deepEqual(planStart(30, 5, 20, 5, 5), {
+    start: 5,
+    shift: 0,
+    recovered: 0,
+  });
+  assert.deepEqual(planStart(35, 5, 20, 5, 5), {
+    start: 0,
+    shift: -5,
+    recovered: 10,
+  });
+});

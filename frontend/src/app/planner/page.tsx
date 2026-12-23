@@ -12,11 +12,13 @@ const clock = (offset: number) =>
 
 function Timeline({
   title,
+  buffer,
   width,
   start,
   length,
 }: {
   title: string;
+  buffer: number;
   width: number;
   start: number;
   length: number;
@@ -24,7 +26,7 @@ function Timeline({
   const end = start + length;
   const tail = width - end;
   const available = [start, tail].reduce(
-    (total, gap) => total + (gap >= 10 ? gap : 0),
+    (total, gap) => total + (gap >= 10 + buffer ? gap - buffer : 0),
     0,
   );
   return (
@@ -42,7 +44,11 @@ function Timeline({
               key={i}
               style={{ flex: n }}
               className={
-                i === 1 ? styles.stay : n >= 10 ? styles.free : styles.lost
+                i === 1
+                  ? styles.stay
+                  : n >= 10 + buffer
+                    ? styles.free
+                    : styles.lost
               }
             >
               {n / width >= 0.14 && <span>{n}m</span>}
@@ -62,14 +68,18 @@ export default function Planner() {
   const [length, setLength] = useState(20);
   const [arrival, setArrival] = useState(5);
   const [flex, setFlex] = useState(5);
-  const result = planStart(width, arrival, length, flex)!;
-  const delta = Math.abs(result.shift);
-  const movement = result.shift < 0 ? 'earlier' : 'later';
+  const [buffer, setBuffer] = useState(0);
+  const [earlier, setEarlier] = useState(false);
+  const result = planStart(width, arrival, length, flex, buffer, earlier);
+  const delta = Math.abs(result?.shift ?? 0);
+  const movement = (result?.shift ?? 0) < 0 ? 'earlier' : 'later';
   function reset() {
     setWidth(30);
     setLength(20);
     setArrival(5);
     setFlex(5);
+    setBuffer(0);
+    setEarlier(false);
   }
   return (
     <main className={styles.page}>
@@ -104,7 +114,6 @@ export default function Planner() {
               onChange={(e) => {
                 const next = Number(e.target.value);
                 setWidth(next);
-                setArrival(Math.min(arrival, next - length));
               }}
             >
               {[30, 45, 60, 90].map((n) => (
@@ -116,13 +125,12 @@ export default function Planner() {
           </label>
           <fieldset>
             <legend>How long will you stay?</legend>
-            {[10, 20, 30].map((n) => (
+            {[10, 20, 30, 60].map((n) => (
               <button
                 key={n}
                 aria-pressed={length === n}
                 onClick={() => {
                   setLength(n);
-                  setArrival(Math.min(arrival, width - n));
                 }}
               >
                 {n} min
@@ -138,9 +146,9 @@ export default function Planner() {
               aria-label="Arrival time"
               aria-valuetext={clock(arrival) + ' IST'}
               min={0}
-              max={width - length}
+              max={Math.max(arrival, width - length, 0)}
               value={arrival}
-              disabled={width === length}
+              disabled={arrival === 0 && width <= length}
               onChange={(e) => setArrival(Number(e.target.value))}
             />
           </label>
@@ -156,55 +164,115 @@ export default function Planner() {
               </button>
             ))}
           </fieldset>
+          <details>
+            <summary>Custom flexibility &amp; handover</summary>
+            <label>
+              Move up to {flex} min
+              <input
+                type="range"
+                min="0"
+                max="10"
+                value={flex}
+                onChange={(e) => setFlex(+e.target.value)}
+              />
+            </label>
+            <label>
+              Direction
+              <select
+                value={earlier ? 'before' : 'both'}
+                onChange={(e) => setEarlier(e.target.value === 'before')}
+              >
+                <option value="both">Earlier or later</option>
+                <option value="before">Earlier only</option>
+              </select>
+            </label>
+            <label>
+              Time between cars
+              <select
+                value={buffer}
+                onChange={(e) => setBuffer(+e.target.value)}
+              >
+                {[0, 5, 10, 15].map((n) => (
+                  <option value={n} key={n}>
+                    {n} min
+                  </option>
+                ))}
+              </select>
+            </label>
+          </details>
         </section>
         <section className={styles.panel} aria-label="Compare arrivals">
-          <div className={styles.legend}>
-            <span>
-              <i className={styles.stay} />
-              Your stay
-            </span>
-            <span>
-              <i className={styles.free} />
-              Bookable
-            </span>
-            <span>
-              <i className={styles.lost} />
-              Under 10 min
-            </span>
-          </div>
-          <Timeline
-            title="Your arrival"
-            width={width}
-            start={arrival}
-            length={length}
-          />
-          <Timeline
-            title={delta ? 'Suggested arrival' : 'Keep your arrival'}
-            width={width}
-            start={result.start}
-            length={length}
-          />
-          <div className={styles.impact} role="status">
-            <div>{delta ? '+' + result.recovered + ' min' : 'No shift'}</div>
-            <p>
-              {delta ? (
-                <>
-                  Arrive{' '}
-                  <strong>
-                    {delta} min {movement}
-                  </strong>{' '}
-                  at {clock(result.start)} to leave {result.recovered} more
-                  bookable minutes. Your stay is still {length} minutes.
-                </>
-              ) : flex === 0 ? (
-                'Your arrival is fixed. Choose a flexible time to compare alternatives.'
-              ) : (
-                'Moving within your range adds no bookable time. Keep your ' +
-                clock(arrival) +
-                ' start.'
+          {!result ? (
+            <div role="alert">
+              <h2>That stay won’t fit</h2>
+              <p>
+                Arrival stays at {clock(arrival)} IST. A {length}-minute stay
+                ends at {clock(arrival + length)}, after the {clock(width)}{' '}
+                close. Choose a shorter stay, an earlier arrival or a longer
+                opening.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className={styles.legend}>
+                <span>
+                  <i className={styles.stay} />
+                  Your stay
+                </span>
+                <span>
+                  <i className={styles.free} />
+                  Bookable
+                </span>
+                <span>
+                  <i className={styles.lost} />
+                  Too short
+                </span>
+              </div>
+              <Timeline
+                title="Your arrival"
+                width={width}
+                buffer={buffer}
+                start={arrival}
+                length={length}
+              />
+              <Timeline
+                title={delta ? 'Suggested arrival' : 'Keep your arrival'}
+                width={width}
+                buffer={buffer}
+                start={result.start}
+                length={length}
+              />
+              <div className={styles.impact} role="status">
+                <div>
+                  {delta ? '+' + result.recovered + ' min' : 'No shift'}
+                </div>
+                <p>
+                  {delta ? (
+                    <>
+                      Arrive{' '}
+                      <strong>
+                        {delta} min {movement}
+                      </strong>{' '}
+                      at {clock(result.start)} to leave {result.recovered} more
+                      bookable minutes. Your stay is still {length} minutes.
+                    </>
+                  ) : flex === 0 ? (
+                    'Your arrival is fixed. Choose a flexible time to compare alternatives.'
+                  ) : (
+                    'Moving within your range adds no bookable time. Keep your ' +
+                    clock(arrival) +
+                    ' start.'
+                  )}
+                </p>
+              </div>
+              {buffer > 0 && (
+                <p>
+                  Bookable minutes allow {buffer} minutes between cars and a
+                  minimum stay of 10 minutes.
+                </p>
               )}
-            </p>
-          </div>
+            </>
+          )}
         </section>
       </div>
       <footer>

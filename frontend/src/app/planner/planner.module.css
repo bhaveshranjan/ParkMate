@@ -309,3 +309,8 @@
     max-width: 330px;
   }
 }
+
+.controls details summary{cursor:pointer;font-weight:700;font-size:14px;color:#225340}
+.controls details label{margin-top:14px}
+.panel [role=alert] p{margin-top:15px;line-height:1.65}
+@media(max-width:470px){.controls fieldset{flex-wrap:wrap}.controls fieldset button{min-width:56px}}

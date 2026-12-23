@@ -51,19 +51,25 @@ export function planStart(
   offset: number,
   length: number,
   flex = 5,
+  buffer = 0,
+  earlierOnly = false,
 ) {
   if (
-    ![windowMinutes, offset, length, flex].every(Number.isSafeInteger) ||
+    ![windowMinutes, offset, length, flex, buffer].every(
+      Number.isSafeInteger,
+    ) ||
     windowMinutes > 1440 ||
     length < durations[0] ||
     flex < 0 ||
+    buffer < 0 ||
     offset < 0 ||
     offset + length > windowMinutes
   )
     return null;
 
   const last = windowMinutes - length;
-  const lost = (minutes: number) => (minutes < durations[0] ? minutes : 0);
+  const lost = (minutes: number) =>
+    minutes < durations[0] + buffer ? minutes : buffer;
   const waste = (start: number) => lost(start) + lost(last - start);
   const initial = waste(offset);
   let best = { start: offset, shift: 0, recovered: 0 };
@@ -71,7 +77,7 @@ export function planStart(
   // Ascending order breaks equal-distance ties in favour of the earlier start.
   for (
     let start = Math.max(0, offset - flex);
-    start <= Math.min(last, offset + flex);
+    start <= Math.min(last, offset + (earlierOnly ? 0 : flex));
     start++
   ) {
     const shift = start - offset;
@@ -91,6 +97,7 @@ export function slotSuggestion(
   slot: Slot | undefined,
   start: string,
   duration: number,
+  buffer = 0,
 ) {
   if (!slot) return null;
   const first = Math.ceil(Date.parse(slot.start) / minute);
@@ -99,6 +106,8 @@ export function slotSuggestion(
     last - first,
     Date.parse(start) / minute - first,
     duration,
+    5,
+    buffer,
   );
   if (!choice?.recovered) return null;
   return {
