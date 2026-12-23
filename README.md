@@ -6,6 +6,10 @@
 
 [![ParkMate with the twenty-minute Indiranagar example selected](docs/evidence/ParkMate-live.jpg)](https://parkmate-web-br.vercel.app/#demo)
 
+## Owner and driver tools
+
+[Walk through the 23 December release](docs/evidence/owner-driver.md) for private entrance details, calendar controls, map search, final quotes, vehicle checks, entry and exit codes, verified reviews and booking support.
+
 ## Can a five-minute change fit a second driver?
 
 Open the [interactive planner](https://parkmate-web-br.vercel.app/planner). A 20-minute stay at 09:05 splits a half-hour opening into two unusable fragments. At 09:00 the same stay leaves ten minutes that a second driver can book. Choose **Fixed** to decline a move or adjust the arrival to explore another option.

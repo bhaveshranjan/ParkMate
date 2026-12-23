@@ -15,6 +15,7 @@ for (const document of [
   'docs/evidence/README.md',
   'docs/evidence/flexible-start-plan.md',
   'docs/evidence/validation.md',
+  'docs/evidence/owner-driver.md',
 ]) {
   for (const [, url] of read(document).matchAll(/\]\(([^)]+)\)/g)) {
     if (/^(https?:|#)/.test(url)) continue;

@@ -4,6 +4,10 @@
 
 [Interactive demo](https://parkmate-web-br.vercel.app/#demo) · [Application source](https://github.com/bhaveshranjan/ParkMate/tree/c65878c55edba533bacc257b488d8945849e7369) · [Verified CI run](https://github.com/bhaveshranjan/ParkMate/actions/runs/51002444356) · [Daily model records](session-summary.csv)
 
+## Follow-up release · 23 December
+
+The [owner and driver walkthrough](owner-driver.md) documents the next development cycle, including a reproduced timing defect and new end-to-end checks. Earlier figures below describe the 22 December release.
+
 ## Start with the flexible arrival test
 
 Open the [planner](https://parkmate-web-br.vercel.app/planner). A five-minute shift turns two unusable gaps into a ten-minute slot without reducing the driver's stay. In an [isolated API test](../../scripts/check-two-drivers.mjs), another driver actually booked that slot. Two independent calculations agreed across **17,444 synthetic requests**. [Inspect the method, limits and screenshots](validation.md).
