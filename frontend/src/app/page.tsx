@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { apiFetch } from '../lib/api';
 import {
   bookingDays,
+  backupCriteria,
   indiaTime,
   optionsFor,
   pageDays,
@@ -344,6 +345,7 @@ export default function Home() {
   const [authRole, setAuthRole] = useState<Role>('DRIVER');
   const [authForm, setAuthForm] = useState(emptyAuth);
   const [hostForm, setHostForm] = useState(emptyListing);
+  const [recentGuard, rememberGuard] = useState('');
   const [schedule, setSchedule] = useState(defaultSchedule);
   const [message, showMessage] = useState('');
   const [error, setError] = useState('');
@@ -611,6 +613,7 @@ export default function Home() {
 
   function signOut() {
     window.localStorage.removeItem('parkmate.accessToken');
+    rememberGuard('');
     setToken(null);
     setUser(null);
     setCheckout(null);
@@ -798,6 +801,17 @@ export default function Home() {
         },
         token,
       );
+      // Store only search preferences in this tab. Storage failure must never interrupt checkout.
+      try {
+        sessionStorage.setItem(
+          'parking-pref-' + reservation.id,
+          JSON.stringify({
+            size: criteria.size,
+            flex: criteria.flex,
+            earlierOnly: criteria.earlierOnly,
+          }),
+        );
+      } catch {}
       void runSearch(city, spaceType, criteria);
       if (reservation.isFreeBooking) {
         resetBooking();
@@ -1671,12 +1685,40 @@ export default function Home() {
               token={token}
               host={user.role === 'HOST'}
               account={user.id}
-              find={(place) => {
-                setCity(place);
+              find={(alert) => {
+                let prefs = criteria;
+                let missing = true;
+                try {
+                  const raw = sessionStorage.getItem(
+                    'parking-pref-' + alert.id,
+                  );
+                  if (raw) {
+                    prefs = JSON.parse(raw);
+                    missing = false;
+                  }
+                } catch {}
+                const backup = backupCriteria(alert, prefs);
+                setCity(alert.city);
                 setSpaceType('');
-                setCriteria(allTimes);
+                setCriteria(backup);
                 resetBooking();
-                void runSearch(place, '');
+                setMessage(
+                  'Original stay · ' +
+                    backup.date +
+                    ' at ' +
+                    backup.time +
+                    ' IST for ' +
+                    backup.length +
+                    ' min. ' +
+                    (missing
+                      ? 'Check vehicle size and flexibility on this device. '
+                      : '') +
+                    (Date.parse(alert.start) <= Date.now()
+                      ? 'The start has passed. Choose a new time. '
+                      : '') +
+                    'A replacement needs a separate reservation.',
+                );
+                void runSearch(alert.city, '', backup);
                 window.location.hash = 'find';
               }}
             />
@@ -1897,6 +1939,8 @@ export default function Home() {
                       <h3>{reservation.spaceName ?? 'Parking space'}</h3>
                       {token && user?.role === 'HOST' && (
                         <VisitTools
+                          recentGuard={recentGuard}
+                          remember={rememberGuard}
                           id={reservation.id}
                           name={reservation.driverName}
                           token={token}

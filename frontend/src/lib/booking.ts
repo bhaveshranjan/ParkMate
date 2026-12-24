@@ -190,3 +190,32 @@ export function nextFit(
   }
   return null;
 }
+
+type Window = { start: string; end: string };
+export function tightHandovers(stays: Window[], gap: number) {
+  const sorted = [...stays].sort(
+    (a, b) => Date.parse(a.start) - Date.parse(b.start),
+  );
+  return sorted.slice(1).flatMap((stay, i) => {
+    const minutes =
+      (Date.parse(stay.start) - Date.parse(sorted[i].end)) / minute;
+    return minutes < gap
+      ? [{ start: stay.start, minutes: Math.floor(minutes) }]
+      : [];
+  });
+}
+export function backupCriteria(
+  stay: Window,
+  pref: { size: string; flex: number; earlierOnly: boolean },
+) {
+  const start = Date.parse(stay.start);
+  const local = indiaTime(start);
+  return {
+    date: local.slice(0, 10),
+    time: local.slice(11, 16),
+    length: Math.round((Date.parse(stay.end) - start) / minute),
+    size: pref.size,
+    flex: pref.flex,
+    earlierOnly: pref.earlierOnly,
+  };
+}

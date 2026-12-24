@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { misplacedPin } from '../lib/booking';
 import { apiFetch } from '../lib/api';
 import s from './tools.module.css';
@@ -43,7 +43,11 @@ export function VisitTools({
   id,
   role,
   name,
+  recentGuard,
+  remember,
 }: {
+  recentGuard?: string;
+  remember?: (id: string) => void;
   token: string;
   id: string;
   role: Role;
@@ -79,6 +83,8 @@ export function VisitTools({
           { method: 'POST', body: JSON.stringify({ action, ...fields }) },
           token,
         );
+        if (action === 'delegate') remember?.(delegate);
+        if (action === 'revoke') remember?.('');
         setCode(r.code ? { code: r.code, expires: r.expires } : undefined);
         setChecked(false);
         setOtp('');
@@ -144,6 +150,14 @@ export function VisitTools({
                     Revoke gate access
                   </button>
                 </>
+              )}
+              {recentGuard && !v.delegated && (
+                <button
+                  disabled={busy}
+                  onClick={() => setDelegate(recentGuard)}
+                >
+                  Use last attendant · ending {recentGuard.slice(-6)}
+                </button>
               )}
               <label>
                 Attendant’s Host ID
@@ -627,8 +641,31 @@ export function HandoverDesk({
   token: string;
   account: string;
   host: boolean;
-  find: (city: string) => void;
+  find: (alert: Alert) => void;
 }) {
+  const sent = useRef(new Set<string>());
+  const [notify, enable] = useState(false),
+    [notice, setNotice] = useState('');
+  async function toggleAlerts() {
+    if (notify) {
+      enable(false);
+      setNotice('');
+      return;
+    }
+    try {
+      if (
+        typeof Notification !== 'undefined' &&
+        (await Notification.requestPermission()) === 'granted'
+      ) {
+        enable(true);
+        setNotice('Silent alerts enabled for this tab.');
+        return;
+      }
+    } catch {}
+    setNotice(
+      'Browser notifications unavailable. Keep the page visible for in-app alerts.',
+    );
+  }
   const [alerts, setAlerts] = useState<Alert[]>([]),
     [gate, setGate] = useState<Shift[]>([]),
     [retry, setRetry] = useState(0),
@@ -637,7 +674,7 @@ export function HandoverDesk({
     let active = true,
       pending = false;
     const get = async () => {
-      if (pending || document.hidden) return;
+      if (pending || (document.hidden && !notify)) return;
       pending = true;
       try {
         const [a, g] = await Promise.all([
@@ -647,6 +684,26 @@ export function HandoverDesk({
             : Promise.resolve([]),
         ]);
         if (active) {
+          if (notify && document.hidden) {
+            for (const alert of a) {
+              const key = alert.id + alert.kind;
+              if (sent.current.has(key)) continue;
+              try {
+                const n = new Notification('ParkMate handover update', {
+                  body: 'Open ParkMate to check the status of your visit.',
+                  silent: true,
+                  tag: 'parkmate-handover',
+                });
+                n.onclick = () => {
+                  window.focus();
+                  n.close();
+                };
+                sent.current.add(key);
+              } catch {
+                setNotice('This browser only supports in-app alerts.');
+              }
+            }
+          }
           setAlerts(a);
           setGate(g);
           setError('');
@@ -671,7 +728,7 @@ export function HandoverDesk({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', get);
     };
-  }, [token, host, retry]);
+  }, [token, host, retry, notify]);
   const reload = () => setRetry((r) => r + 1);
   return (
     <div className={s.soft}>
@@ -680,9 +737,14 @@ export function HandoverDesk({
         <button onClick={reload}>Refresh status</button>
       </div>
       <small>
-        Checks every 30 seconds while this tab is visible. Keep the app open
-        during handover.
+        Checks every 30 seconds while visible. Optional silent notifications
+        also check while this tab is in the background. Browsers can delay or
+        suspend checks. Closing the tab stops them.
       </small>
+      <button onClick={toggleAlerts}>
+        {notify ? 'Stop background alerts' : 'Enable background alerts'}
+      </button>
+      {notice && <small role="status">{notice}</small>}
       {error && <span role="alert">{error}</span>}
       {alerts.map((a) => (
         <div key={a.id} className={s.error} role="alert">
@@ -695,7 +757,7 @@ export function HandoverDesk({
               : 'Previous vehicle or handover pending. Wait outside. Open an Access case in this booking to request help or a refund review.'}
           </p>
           {!host && a.kind === 'waiting' && (
-            <button onClick={() => find(a.city)}>
+            <button onClick={() => find(a)}>
               Find alternatives in {a.city}
             </button>
           )}

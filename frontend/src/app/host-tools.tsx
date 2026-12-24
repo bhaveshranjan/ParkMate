@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { apiFetch } from '../lib/api';
-import { misplacedPin, replacesHours } from '../lib/booking';
+import { misplacedPin, replacesHours, tightHandovers } from '../lib/booking';
 import { AreaMap } from './area-map';
 import s from './tools.module.css';
 
@@ -427,6 +427,7 @@ export function Commitments({
   calendar: Calendar;
   stays: { start: string; end: string }[];
 }) {
+  const tight = tightHandovers(stays, calendar.bufferMinutes);
   const conflicts = stays.filter((s) => {
     const local = (iso: string) =>
       new Date(Date.parse(iso) + 19800000).toISOString();
@@ -453,7 +454,22 @@ export function Commitments({
   });
   if (!stays.length) return null;
   return (
-    <div role="status" className={conflicts.length ? s.error : s.soft}>
+    <div
+      role="status"
+      className={conflicts.length || tight.length ? s.error : s.soft}
+    >
+      {tight.map((t) => (
+        <p key={t.start}>
+          <strong>Handover conflict</strong> · {t.minutes} min before{' '}
+          {new Date(t.start).toLocaleString('en-IN', {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+            timeZone: 'Asia/Kolkata',
+          })}{' '}
+          IST. Your proposed gap is {calendar.bufferMinutes} min. Review both
+          bookings before saving.
+        </p>
+      ))}
       <strong>{conflicts.length} existing stays outside proposed hours</strong>
       {conflicts.map((c, i) => (
         <div key={i}>

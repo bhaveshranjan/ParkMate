@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { catalogue, cost, fits, nextOpening } from '../src/lib/demo.ts';
-import { toIso, nextFit } from '../src/lib/booking.ts';
+import {
+  toIso,
+  nextFit,
+  backupCriteria,
+  tightHandovers,
+} from '../src/lib/booking.ts';
 test('catalogue covers three markets with 12 distinct examples and usable alternatives', () => {
   assert.equal(new Set(catalogue.map((b) => b.name)).size, 12);
   for (const city of ['Bengaluru', 'Mumbai', 'Delhi'])
@@ -40,4 +45,26 @@ test('published search stays within tolerance and looks ahead one week', () => {
     '16:00',
   );
   assert.equal(nextFit([slot('2027-01-12', '18:00')], c, 0), null);
+});
+
+test('backup keeps the original Indian date, appointment and vehicle constraints', () => {
+  const c = { size: 'SUV', flex: 2, earlierOnly: true };
+  assert.deepEqual(
+    backupCriteria(
+      { start: '2026-12-25T18:55:00Z', end: '2026-12-25T19:55:00Z' },
+      c,
+    ),
+    { ...c, date: '2026-12-26', time: '00:25', length: 60 },
+  );
+});
+test('owner preview warns when a proposed handover exceeds the actual gap', () => {
+  const at = (t) => toIso('2026-12-25', t);
+  const stays = [
+    { start: at('10:05'), end: at('11:00') },
+    { start: at('09:00'), end: at('10:00') },
+  ];
+  assert.deepEqual(tightHandovers(stays, 5), []);
+  assert.deepEqual(tightHandovers(stays, 10), [
+    { start: at('10:05'), minutes: 5 },
+  ]);
 });
