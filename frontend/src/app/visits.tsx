@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { misplacedPin } from '../lib/booking';
 import { apiFetch } from '../lib/api';
 import s from './tools.module.css';
 type Ticket = {
@@ -11,7 +12,15 @@ type Ticket = {
   messages: { author: string; text: string; time: string }[];
 };
 type Visit = {
-  arrival: { address: string; notes: string; lat: number; lng: number } | null;
+  delegated: boolean;
+  delegate: string | null;
+  arrival: {
+    city: string;
+    address: string;
+    notes: string;
+    lat: number;
+    lng: number;
+  } | null;
   plate: string | null;
   entered: string;
   departed: string;
@@ -40,6 +49,7 @@ export function VisitTools({
   role: Role;
   name?: string | null;
 }) {
+  const [delegate, setDelegate] = useState('');
   const [visit, setVisit] = useState<Visit>(),
     [busy, setBusy] = useState(false),
     [note, setNote] = useState(''),
@@ -109,22 +119,94 @@ export function VisitTools({
               Refresh visit
             </button>
           </div>
+          {driver && v.delegated && (
+            <strong>
+              A gate attendant has been assigned. Confirm their identity with
+              your host before sharing a code.
+            </strong>
+          )}
+          {role === 'HOST' && !v.departed && (
+            <details>
+              <summary>
+                Gate handover ·{' '}
+                {v.delegated ? 'attendant assigned' : 'assign attendant'}
+              </summary>
+              <p>
+                For this booking only. A trusted Host account can see the bay
+                name, time, driver name and registration during the visit and
+                confirm codes. Exit access ends two hours after the booked end.
+                You can still handle either check yourself.
+              </p>
+              {v.delegated && (
+                <>
+                  <p>Attendant ID · {v.delegate}</p>
+                  <button disabled={busy} onClick={() => perform('revoke')}>
+                    Revoke gate access
+                  </button>
+                </>
+              )}
+              <label>
+                Attendant’s Host ID
+                <input
+                  autoComplete="off"
+                  value={delegate}
+                  onChange={(e) => setDelegate(e.target.value.trim())}
+                />
+              </label>
+              <button
+                disabled={busy || !delegate}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Allow this account to check this visit in and out? Verify the ID in person first.',
+                    )
+                  )
+                    void perform('delegate', { delegate });
+                }}
+              >
+                Assign for this visit
+              </button>
+            </details>
+          )}
           {v.arrival && (
             <>
               <strong>{v.arrival.address}</strong>
               <span>{v.arrival.notes}</span>
-              <a
-                href={
-                  'https://www.openstreetmap.org/?mlat=' +
-                  v.arrival.lat +
-                  '&mlon=' +
-                  v.arrival.lng
-                }
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open entrance map ↗
-              </a>
+              {misplacedPin(v.arrival.city ?? '', v.arrival) ? (
+                <strong>
+                  Pin outside city. Ask the host to correct it before
+                  travelling.
+                </strong>
+              ) : (
+                <>
+                  <a
+                    href={
+                      'https://www.openstreetmap.org/?mlat=' +
+                      v.arrival.lat +
+                      '&mlon=' +
+                      v.arrival.lng
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Open entrance map ↗
+                  </a>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href={
+                      'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=' +
+                      encodeURIComponent(v.arrival.lat + ',' + v.arrival.lng)
+                    }
+                  >
+                    Directions to entrance ↗
+                  </a>
+                  <small>
+                    Opening directions shares the entrance pin with the map
+                    provider.
+                  </small>
+                </>
+              )}
             </>
           )}
           {v.entered && (
@@ -169,8 +251,9 @@ export function VisitTools({
                     </label>
                   )}
                   <small>
-                    Share the code in person with the host only. A replacement
-                    invalidates the old code. Codes expire after five minutes.
+                    Share the code in person only with the host or assigned
+                    attendant. A replacement invalidates the old code. Codes
+                    expire after five minutes.
                   </small>
                   <button
                     disabled={busy}
@@ -265,6 +348,18 @@ export function VisitTools({
                 Publish review
               </button>
             </>
+          )}
+          {driver && !v.entered && (
+            <details>
+              <summary>Host missing or bay blocked?</summary>
+              <p>
+                Stay outside the gate. Open an Access or Overstay case below,
+                include your arrival time and request relocation or a refund
+                review. Escalate the case if unresolved. A replacement booking
+                is separate. Refunds need review and are not automatic.
+              </p>
+              <a href="#find">Check another space ↗</a>
+            </details>
           )}
           <strong>Booking support</strong>
           <small>
@@ -426,5 +521,210 @@ export function Reviews({
         </p>
       ))}
     </details>
+  );
+}
+
+type Shift = {
+  id: string;
+  name: string;
+  start: string;
+  end: string;
+  driver: string;
+  plate: string | null;
+  inside: boolean;
+};
+type Alert = {
+  id: string;
+  kind: 'waiting' | 'late';
+  name: string;
+  city: string;
+  start: string;
+  end: string;
+};
+function GateRow({
+  row,
+  token,
+  reload,
+}: {
+  row: Shift;
+  token: string;
+  reload: () => void;
+}) {
+  const [code, setCode] = useState(''),
+    [ok, setOk] = useState(false),
+    [busy, setBusy] = useState(false),
+    [note, setNote] = useState('');
+  async function submit() {
+    setBusy(true);
+    try {
+      await apiFetch(
+        '/visits/' + row.id,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: row.inside ? 'leave' : 'enter',
+            plate: row.plate,
+            checked: ok,
+            code,
+          }),
+        },
+        token,
+      );
+      setNote('Confirmed.');
+      setCode('');
+      setOk(false);
+      reload();
+    } catch (e) {
+      setNote((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className={s.item}>
+      <strong>
+        {row.name} · {time(row.start)} – {time(row.end)}
+      </strong>
+      <p>
+        {row.driver} · {row.plate || 'Waiting for registration'}
+      </p>
+      {row.plate && (
+        <>
+          <label className={s.check}>
+            <input
+              type="checkbox"
+              checked={ok}
+              onChange={(e) => setOk(e.target.checked)}
+            />
+            {row.inside
+              ? 'I checked the bay is clear'
+              : 'I matched the driver and registration in person'}
+          </label>
+          <label>
+            Driver’s one-time code
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              inputMode="numeric"
+              maxLength={6}
+            />
+          </label>
+          <button disabled={busy || !ok || code.length !== 6} onClick={submit}>
+            Confirm {row.inside ? 'exit' : 'entry'}
+          </button>
+        </>
+      )}
+      <span role="status">{note}</span>
+    </div>
+  );
+}
+export function HandoverDesk({
+  token,
+  account,
+  host,
+  find,
+}: {
+  token: string;
+  account: string;
+  host: boolean;
+  find: (city: string) => void;
+}) {
+  const [alerts, setAlerts] = useState<Alert[]>([]),
+    [gate, setGate] = useState<Shift[]>([]),
+    [retry, setRetry] = useState(0),
+    [error, setError] = useState('');
+  useEffect(() => {
+    let active = true,
+      pending = false;
+    const get = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const [a, g] = await Promise.all([
+          apiFetch<Alert[]>('/visits/alerts', {}, token),
+          host
+            ? apiFetch<Shift[]>('/visits/gate', {}, token)
+            : Promise.resolve([]),
+        ]);
+        if (active) {
+          setAlerts(a);
+          setGate(g);
+          setError('');
+        }
+      } catch {
+        if (active) {
+          setGate([]);
+          setAlerts([]);
+          setError(
+            'Live handover checks are unavailable. Refresh to try again.',
+          );
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = setInterval(get, 30000);
+    document.addEventListener('visibilitychange', get);
+    void get();
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', get);
+    };
+  }, [token, host, retry]);
+  const reload = () => setRetry((r) => r + 1);
+  return (
+    <div className={s.soft}>
+      <div className={s.title}>
+        <strong>Handover updates</strong>
+        <button onClick={reload}>Refresh status</button>
+      </div>
+      <small>
+        Checks every 30 seconds while this tab is visible. Keep the app open
+        during handover.
+      </small>
+      {error && <span role="alert">{error}</span>}
+      {alerts.map((a) => (
+        <div key={a.id} className={s.error} role="alert">
+          <b>
+            {a.name} · {time(a.start)}
+          </b>
+          <p>
+            {a.kind === 'late'
+              ? 'The booked end has passed. Complete the exit check or open an Overstay case.'
+              : 'Previous vehicle or handover pending. Wait outside. Open an Access case in this booking to request help or a refund review.'}
+          </p>
+          {!host && a.kind === 'waiting' && (
+            <button onClick={() => find(a.city)}>
+              Find alternatives in {a.city}
+            </button>
+          )}
+        </div>
+      ))}
+      {host && (
+        <>
+          <details>
+            <summary>My gate attendant ID</summary>
+            <p>
+              Share this ID only with the host assigning you a visit. Never
+              share your login.
+            </p>
+            <code>{account}</code>
+          </details>
+          {gate.map((row) => (
+            <GateRow
+              key={row.id + String(row.inside) + row.plate}
+              row={row}
+              token={token}
+              reload={reload}
+            />
+          ))}
+          <small>
+            {gate.length} delegated checks now. Assigned visits appear at the
+            booked start.
+          </small>
+        </>
+      )}
+    </div>
   );
 }

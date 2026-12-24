@@ -12,6 +12,7 @@ import {
 } from './availability.service.js';
 
 interface SpaceRow {
+  partial_closures?: { date: string; start: string; end: string }[];
   timezone: string;
   buffer_minutes: number;
 }
@@ -45,7 +46,7 @@ export class AvailabilityQueryService {
   async getFreeIntervals(spaceId: string, from: string, to: string) {
     const range = this.parseRange(from, to);
     const spaceResult = await this.database.query<SpaceRow>(
-      "SELECT timezone,buffer_minutes FROM parking_spaces WHERE id = $1 AND status='PUBLISHED' AND NOT paused",
+      "SELECT timezone,buffer_minutes,partial_closures FROM parking_spaces WHERE id = $1 AND status='PUBLISHED' AND NOT paused",
       [spaceId],
     );
 
@@ -112,6 +113,16 @@ export class AvailabilityQueryService {
           : reservation.status,
     }));
 
+    for (const c of space.partial_closures ?? []) {
+      const start = DateTime.fromISO(c.date + 'T' + c.start, {
+        zone: space.timezone,
+      }).toJSDate();
+      const end = DateTime.fromISO(c.date + 'T' + c.end, {
+        zone: space.timezone,
+      }).toJSDate();
+      if (start < range.to && end > range.from)
+        reservations.push({ start, end, status: 'CONFIRMED' });
+    }
     return {
       spaceId,
       from: range.from.toISOString(),

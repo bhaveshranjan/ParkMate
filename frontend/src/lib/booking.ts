@@ -4,7 +4,17 @@ export function misplacedPin(city: string, area: { lat: number; lng: number }) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return true;
   if (/^(bengaluru|bangalore|banglore|bengalore|blr)$/i.test(city.trim()))
     return Math.hypot(lat - 12.97, lng - 77.59) > 1;
-  return false;
+  const centres: [RegExp, number, number][] = [
+    [/^(mumbai|bombay)$/i, 19.07, 72.88],
+    [/^(new delhi|delhi)$/i, 28.61, 77.21],
+    [/^(gurgaon|gurugram)$/i, 28.46, 77.03],
+    [/^(chennai|madras)$/i, 13.08, 80.27],
+    [/^(kolkata|calcutta)$/i, 22.57, 88.36],
+  ];
+  const cityCentre = centres.find(([label]) => label.test(city.trim()));
+  return (
+    !!cityCentre && Math.hypot(lat - cityCentre[1], lng - cityCentre[2]) > 1
+  );
 }
 
 export function allowedShift(
@@ -139,4 +149,44 @@ export function slotSuggestion(
 // ISO weekdays run from Monday (1) through Sunday (7).
 export function replacesHours(shifts: ReadonlyArray<{ weekday: number }>) {
   return shifts.length > 1 || shifts.some(({ weekday }) => weekday >= 6);
+}
+
+export function nextFit(
+  slots: Slot[],
+  c: {
+    date: string;
+    time: string;
+    length: number;
+    flex: number;
+    earlierOnly: boolean;
+  },
+  now: number,
+) {
+  const start = Date.parse(toIso(c.date, c.time));
+  for (const { date, slots: free } of bookingDays(c.date, slots, now).slice(
+    0,
+    8,
+  )) {
+    const target = Date.parse(toIso(date, c.time));
+    let best = Infinity;
+    for (const slot of free) {
+      const lo = Math.ceil(Date.parse(slot.start) / minute) * minute;
+      const hi =
+        Math.floor(Date.parse(slot.end) / minute) * minute - c.length * minute;
+      if (hi < lo) continue;
+      const x = Math.max(lo, Math.min(hi, target));
+      if (
+        allowedShift((x - target) / minute, c.flex, c.earlierOnly) &&
+        Math.abs(x - target) < Math.abs(best - target)
+      )
+        best = x;
+    }
+    if (Number.isFinite(best))
+      return {
+        date,
+        time: indiaTime(best).slice(11, 16),
+        exact: best === start,
+      };
+  }
+  return null;
 }

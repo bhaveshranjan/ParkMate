@@ -2,9 +2,15 @@
 
 **A twenty-minute gap can be a useful parking space.** A driver can book the interval between two longer stays. A host can offer a driveway or office space during the hours it would otherwise sit empty.
 
-[Try ParkMate](https://parkmate-web-br.vercel.app/) · [Codex evidence pack](docs/evidence/README.md) · [Architecture](docs/architecture.md) · [Automated checks](https://github.com/bhaveshranjan/ParkMate/actions/workflows/verify.yml)
+[Try ParkMate](https://parkmate-web-br.vercel.app/) · [Explore 12 demo spaces](https://parkmate-web-br.vercel.app/demo) · [Codex evidence pack](docs/evidence/README.md) · [Architecture](docs/architecture.md) · [Automated checks](https://github.com/bhaveshranjan/ParkMate/actions/workflows/verify.yml)
 
 [![ParkMate with the twenty-minute Indiranagar example selected](docs/evidence/ParkMate-live.jpg)](https://parkmate-web-br.vercel.app/#demo)
+
+## Two-minute walkthrough
+
+[Open the catalogue](https://parkmate-web-br.vercel.app/demo) and choose Fern Court in Indiranagar. Reserve a 20-minute stay for a simulated ₹20. Try **Simulate a blocked bay** and choose another bay at the same time. Switch to **Space owner** to assign an attendant or close part of a day. Confirm the driver’s practice entry and departure codes. Refresh to start again.
+
+All 12 examples, including the pins, illustrations, schedules, fees and walking distances, are fictional. They stay in browser memory. The published inventory and server-backed gate checks are separate. [Reproduce the checks](docs/evidence/owner-driver.md).
 
 ## Owner and driver tools
 

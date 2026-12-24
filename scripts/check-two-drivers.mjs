@@ -153,6 +153,7 @@ try {
     'Two drivers passed. 09:05 baseline left no bookable gap. 09:00 allowed a second confirmed stay. Both cancellations restored all 30 minutes.',
   );
   await checkVisits({
+    guard: await register('HOST'),
     call,
     id,
     host,

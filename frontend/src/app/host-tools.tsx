@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { apiFetch } from '../lib/api';
-import { replacesHours } from '../lib/booking';
+import { misplacedPin, replacesHours } from '../lib/booking';
 import { AreaMap } from './area-map';
 import s from './tools.module.css';
 
@@ -22,6 +22,7 @@ const windowFor = (weekday: number) => ({
 export const emptyCalendar = {
   windows: [windowFor(1)],
   closed: [] as string[],
+  partial: [] as { date: string; start: string; end: string }[],
   paused: false,
   vehicleFit: 'Ask host',
   bufferMinutes: 0,
@@ -32,11 +33,17 @@ type Calendar = typeof emptyCalendar & { version?: number };
 const money = (n: number) => '₹' + (n / 100).toFixed(2);
 export function Earnings({ rate }: { rate?: string }) {
   const [amount, setAmount] = useState('60'),
+    [duration, setDuration] = useState(60),
     [hours, setHours] = useState('2'),
     [daysOpen, setDaysOpen] = useState('20');
   const hourly = Math.max(0, Math.round(Number(rate ?? amount) * 100));
-  const gross = hourly * Math.min(24, Math.max(0, Number(hours))),
-    fee = Math.floor(gross * 0.05);
+  const visits = Math.min(
+    Math.floor(1440 / duration),
+    Math.max(0, Math.floor(Number(hours))),
+  );
+  const price = Math.ceil((hourly * duration) / 60);
+  const gross = price * visits,
+    fee = Math.floor(price * 0.05) * visits;
   const net = gross - fee;
   return (
     <div className={s.soft}>
@@ -54,11 +61,24 @@ export function Earnings({ rate }: { rate?: string }) {
           </label>
         )}
         <label>
-          Booked hours per day
+          Minutes per stay
+          <select
+            value={duration}
+            onChange={(e) => setDuration(+e.target.value)}
+          >
+            {[10, 20, 30, 60, 120].map((n) => (
+              <option key={n} value={n}>
+                {n} min
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Stays per day
           <input
             type="number"
             min="0"
-            max="24"
+            max={Math.floor(1440 / duration)}
             value={hours}
             onChange={(e) => setHours(e.target.value)}
           />
@@ -83,8 +103,8 @@ export function Earnings({ rate }: { rate?: string }) {
       </div>
       <small>
         {money(gross)} gross per day less {money(fee)} estimated fee at 5%.
-        Illustrative earnings before refunds, assuming one booking each day.
-        Sandbox only.
+        Illustrative earnings before refunds, based on {visits} stays per day.
+        Check that handover gaps fit your hours. Sandbox only.
       </small>
     </div>
   );
@@ -123,6 +143,8 @@ export function CalendarEditor({
   editing?: boolean;
 }) {
   const [day, setDay] = useState(''),
+    [from, setFrom] = useState('11:00'),
+    [to, setTo] = useState('12:00'),
     [error, setError] = useState('');
   function patch(data: Partial<Calendar>) {
     change({ ...v, ...data });
@@ -203,8 +225,8 @@ export function CalendarEditor({
       <div className={s.title}>
         <strong>Weekly hours · IST</strong>
         <small>
-          Arrange to meet drivers for both entry and exit. Only the signed-in
-          host can confirm their codes.
+          Arrange both handovers. You can assign a trusted attendant with a
+          separate Host account to each confirmed booking.
         </small>
         <button
           type="button"
@@ -298,7 +320,7 @@ export function CalendarEditor({
       </div>
       <div className={s.row}>
         <label>
-          Close a specific date
+          One-off closure · IST
           <input
             type="date"
             value={day}
@@ -322,6 +344,57 @@ export function CalendarEditor({
         </button>
       </div>
       <div className={s.row}>
+        <label>
+          Block from
+          <input
+            type="time"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
+        </label>
+        <label>
+          Until
+          <input
+            type="time"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={
+            !day ||
+            !from ||
+            !to ||
+            from >= to ||
+            v.closed.includes(day) ||
+            v.partial.some(
+              (c) => c.date === day && c.start === from && c.end === to,
+            )
+          }
+          onClick={() => {
+            patch({
+              partial: [...v.partial, { date: day, start: from, end: to }],
+            });
+            setDay('');
+          }}
+        >
+          Block hours
+        </button>
+        {from >= to && <small>End must follow start on the same day.</small>}
+      </div>
+      <div className={s.row}>
+        {v.partial.map((c, i) => (
+          <button
+            type="button"
+            key={i}
+            onClick={() =>
+              patch({ partial: v.partial.filter((_, j) => i !== j) })
+            }
+          >
+            {c.date} · {c.start}–{c.end} · Remove ×
+          </button>
+        ))}
         {v.closed.map((d) => (
           <button
             type="button"
@@ -347,7 +420,166 @@ export function CalendarEditor({
     </div>
   );
 }
-type Bay = { id: string; name: string; paused: boolean; status: string };
+export function Commitments({
+  calendar,
+  stays,
+}: {
+  calendar: Calendar;
+  stays: { start: string; end: string }[];
+}) {
+  const conflicts = stays.filter((s) => {
+    const local = (iso: string) =>
+      new Date(Date.parse(iso) + 19800000).toISOString();
+    const start = local(s.start),
+      end = local(s.end),
+      date = start.slice(0, 10),
+      weekday = new Date(start).getUTCDay() || 7;
+    return (
+      calendar.paused ||
+      calendar.closed.includes(date) ||
+      calendar.partial.some(
+        (c) =>
+          c.date === date &&
+          c.start < end.slice(11, 16) &&
+          c.end > start.slice(11, 16),
+      ) ||
+      !calendar.windows.some(
+        (w) =>
+          w.weekday === weekday &&
+          w.startLocal <= start.slice(11, 16) &&
+          w.endLocal >= end.slice(11, 16),
+      )
+    );
+  });
+  if (!stays.length) return null;
+  return (
+    <div role="status" className={conflicts.length ? s.error : s.soft}>
+      <strong>{conflicts.length} existing stays outside proposed hours</strong>
+      {conflicts.map((c, i) => (
+        <div key={i}>
+          {new Date(c.start).toLocaleString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          })}{' '}
+          –{' '}
+          {new Date(c.end).toLocaleTimeString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            timeStyle: 'short',
+          })}{' '}
+          IST
+        </div>
+      ))}
+      <br />
+      Saving won’t cancel a booking. Reload before editing to see recent holds.
+    </div>
+  );
+}
+type Bay = {
+  city: string;
+  latitude: number;
+  longitude: number;
+  id: string;
+  name: string;
+  paused: boolean;
+  status: string;
+};
+function CorrectPin({
+  bay,
+  token,
+  refresh,
+}: {
+  bay: Bay;
+  token: string;
+  refresh: () => void;
+}) {
+  const invalid = misplacedPin(bay.city, {
+    lat: bay.latitude,
+    lng: bay.longitude,
+  });
+  const [lat, a] = useState(invalid ? '' : String(bay.latitude)),
+    [lng, b] = useState(invalid ? '' : String(bay.longitude)),
+    [saving, busy] = useState(false),
+    [notice, tell] = useState('');
+  async function update() {
+    if (
+      !window.confirm(
+        'Update this entrance for all confirmed drivers? Keep the same parking space.',
+      )
+    )
+      return;
+    busy(true);
+    try {
+      await apiFetch(
+        '/spaces/' + bay.id,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ latitude: +lat, longitude: +lng }),
+        },
+        token,
+      );
+      tell('Entrance saved.');
+      refresh();
+    } catch (err) {
+      tell((err as Error).message);
+    } finally {
+      busy(false);
+    }
+  }
+  return (
+    <>
+      <details>
+        <summary>
+          {invalid
+            ? 'Pin outside city · correct entrance'
+            : 'Check or correct entrance'}
+        </summary>
+        <PinPicker
+          lat={lat}
+          lng={lng}
+          pick={(y, x) => {
+            a(y);
+            b(x);
+          }}
+        />
+        <div className={s.row}>
+          <label>
+            Latitude
+            <input
+              type="number"
+              step="any"
+              value={lat}
+              onChange={(e) => a(e.target.value)}
+            />
+          </label>
+          <label>
+            Longitude
+            <input
+              type="number"
+              step="any"
+              value={lng}
+              onChange={(e) => b(e.target.value)}
+            />
+          </label>
+        </div>
+        <button
+          disabled={
+            saving ||
+            !lat ||
+            !lng ||
+            Math.abs(+lat) > 90 ||
+            Math.abs(+lng) > 180 ||
+            misplacedPin(bay.city, { lat: +lat, lng: +lng })
+          }
+          onClick={update}
+        >
+          Save entrance
+        </button>
+      </details>
+      {notice && <p role="status">{notice}</p>}
+    </>
+  );
+}
 function BayTools({
   bay,
   token,
@@ -357,6 +589,7 @@ function BayTools({
   token: string;
   refresh: () => void;
 }) {
+  const [stays, setStays] = useState<{ start: string; end: string }[]>([]);
   const [calendar, setCalendar] = useState<Calendar>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
@@ -365,11 +598,19 @@ function BayTools({
     setBusy(true);
     setError('');
     try {
-      const { upcoming, ...data } = await apiFetch<
-        Calendar & { upcoming: number }
+      const { upcoming, commitments, ...data } = await apiFetch<
+        Calendar & {
+          upcoming: number;
+          commitments: { start: string; end: string }[];
+        }
       >('/spaces/' + bay.id + '/calendar', {}, token);
+      setStays(commitments ?? []);
       setCount(upcoming);
-      setCalendar({ ...data, photo: data.photo || '' });
+      setCalendar({
+        ...data,
+        partial: data.partial ?? [],
+        photo: data.photo || '',
+      });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -413,6 +654,7 @@ function BayTools({
           {calendar ? 'Discard edits' : 'Manage calendar'}
         </button>
       </div>
+      <CorrectPin bay={bay} token={token} refresh={refresh} />
       {calendar && (
         <>
           <p>
@@ -420,6 +662,7 @@ function BayTools({
             reservations only. Honour existing bookings even on blocked dates.
           </p>
           <CalendarEditor editing value={calendar} change={setCalendar} />
+          <Commitments calendar={calendar} stays={stays} />
           <button
             type="button"
             className={s.primary}

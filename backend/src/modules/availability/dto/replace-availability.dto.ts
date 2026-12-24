@@ -35,7 +35,18 @@ export class AvailabilityWindowInput {
   endLocal!: string;
 }
 
+export class PartialClosure {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsDateString({ strict: true }) date!: string;
+  @Matches(localTimePattern) start!: string;
+  @Matches(localTimePattern) end!: string;
+}
 export class ReplaceAvailabilityDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(180)
+  @ValidateNested({ each: true })
+  @Type(() => PartialClosure)
+  partial?: PartialClosure[];
   @IsOptional() @IsInt() @Min(0) version?: number;
   @IsOptional() @IsBoolean() paused?: boolean;
   @IsOptional() @IsInt() @Min(0) @Max(60) bufferMinutes?: number;

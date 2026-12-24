@@ -3,9 +3,9 @@ import { useState, useEffect } from 'react';
 import { apiFetch } from '../lib/api';
 import {
   toIso,
-  allowedShift,
-  misplacedPin,
+  nextFit,
   indiaTime,
+  misplacedPin,
   shiftDate,
   durations,
   type Slot,
@@ -40,6 +40,7 @@ export const allTimes: Criteria = {
 export type Match = {
   criteria: Criteria;
   ids: string[];
+  later: Record<string, { date: string; time: string }>;
   alternatives: Record<string, string>;
 };
 const sizes = ['Bike', 'Compact', 'Sedan', 'SUV'];
@@ -155,18 +156,19 @@ export function Filters({
   );
 }
 export async function findMatches(spaces: Listing[], criteria: Criteria) {
-  const { date, time, size, length } = criteria;
+  const { date, size } = criteria;
   const allowed = spaces.filter(
     (b) => !size || sizes.indexOf(b.vehicleFit) >= sizes.indexOf(size),
   );
   const ids: string[] = [],
+    later: Match['later'] = {},
     alternatives: Record<string, string> = {};
-  if (!date) return { criteria, ids: allowed.map((b) => b.id), alternatives };
-  const target = Date.parse(toIso(date, time)),
-    earliest = Math.ceil((Date.now() + 1) / 60000) * 60000;
+  if (!date)
+    return { criteria, ids: allowed.map((b) => b.id), alternatives, later };
+
   const query = new URLSearchParams({
     from: toIso(date, '00:00'),
-    to: toIso(shiftDate(date, 1), '00:00'),
+    to: toIso(shiftDate(date, 8), '00:00'),
   });
   for (let i = 0; i < allowed.length; i += 4)
     await Promise.all(
@@ -174,32 +176,14 @@ export async function findMatches(spaces: Listing[], criteria: Criteria) {
         const { intervals } = await apiFetch<{ intervals: Slot[] }>(
           '/spaces/' + b.id + '/availability?' + query,
         );
-        let best = Infinity;
-        for (const slot of intervals) {
-          const lo = Math.max(
-              earliest,
-              Math.ceil(Date.parse(slot.start) / 60000) * 60000,
-            ),
-            hi =
-              Math.floor(Date.parse(slot.end) / 60000) * 60000 - length * 60000;
-          if (hi < lo) continue;
-          const start = Math.max(lo, Math.min(hi, target));
-          if (
-            allowedShift(
-              (start - target) / 60000,
-              criteria.flex,
-              criteria.earlierOnly,
-            ) &&
-            Math.abs(start - target) < Math.abs(best - target)
-          )
-            best = start;
-        }
-        if (best === target) ids.push(b.id);
-        else if (Number.isFinite(best))
-          alternatives[b.id] = indiaTime(best).slice(11, 16);
+        const next = nextFit(intervals, criteria, Date.now());
+        if (!next) return;
+        if (next.exact) ids.push(b.id);
+        else if (next.date === date) alternatives[b.id] = next.time;
+        else later[b.id] = next;
       }),
     );
-  return { criteria, ids, alternatives };
+  return { criteria, ids, alternatives, later };
 }
 export function MapResults({
   spaces,
@@ -388,9 +372,9 @@ export function Terms({ start }: { start: string }) {
       <details>
         <summary>Refunds &amp; gate checks</summary>Refund on the amount paid by
         hours of notice · 4+ hours 100%, 3+ hours 75%, 2+ hours 50%, 1+ hour
-        25%. Under one hour, no ordinary cancellation. Meet your host for entry
-        and departure. Show your booking, matching registration and one-time
-        code in person.
+        25%. Under one hour, no ordinary cancellation. Meet your host or
+        assigned attendant for entry and departure. Show your booking, matching
+        registration and one-time code in person.
       </details>
     </div>
   );

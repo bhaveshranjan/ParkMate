@@ -31,7 +31,7 @@ import {
   emptyCalendar,
   Earnings,
 } from './host-tools';
-import { VisitTools, SupportQueue, Reviews } from './visits';
+import { HandoverDesk, VisitTools, SupportQueue, Reviews } from './visits';
 import {
   allTimes,
   Filters,
@@ -900,13 +900,17 @@ export default function Home() {
           Number(misplacedPin(b.city, b.area)) ||
         km(reference, a.area) - km(reference, b.area),
     );
-  const choose = (space: Space, alternative?: string) => {
+  const choose = (space: Space, alternative?: string, otherDate?: string) => {
     const target = match?.criteria;
     void loadAvailability(
       space,
-      target?.date || today(),
+      otherDate || target?.date || today(),
       target?.date
-        ? { ...target, time: alternative || target.time }
+        ? {
+            ...target,
+            date: otherDate || target.date,
+            time: alternative || target.time,
+          }
         : undefined,
     );
     document.getElementById('booking')?.scrollIntoView({ block: 'nearest' });
@@ -986,7 +990,7 @@ export default function Home() {
             <a className={styles.primaryButton} href="#find">
               Find a space <span aria-hidden="true">↘</span>
             </a>
-            <a href="#demo">Try the demo</a>
+            <Link href="/demo">Explore 12 demo spaces ↗</Link>
             <Link href="/planner">Flexible starts ↗</Link>
           </div>
           <p className={styles.note}>
@@ -1007,6 +1011,14 @@ export default function Home() {
             Search by city, neighbourhood or PIN code. Pick a listing to see the
             next available time in IST.
           </p>
+        </div>
+        <div className={ui.soft}>
+          <div className={ui.title}>
+            <strong>Published inventory · sandbox</strong>
+            <Link href="/demo">
+              Browse 12 fictional listings without signing in ↗
+            </Link>
+          </div>
         </div>
         <Filters value={criteria} change={setCriteria} />
         <form className={styles.searchBar} onSubmit={searchSpaces}>
@@ -1126,6 +1138,33 @@ export default function Home() {
               </div>
             </div>
           )}
+        {!finding &&
+          match &&
+          match.criteria === criteria &&
+          Object.keys(match.later).length > 0 && (
+            <div className={ui.box}>
+              <b>Next matching days · {criteria.length} min</b>
+              <small>
+                Within the next week, using your arrival preferences. Pick a day
+                to review it before booking.
+              </small>
+              <div className={ui.row}>
+                {spaces
+                  .filter((p) => match.later[p.id])
+                  .map((p) => {
+                    const next = match.later[p.id];
+                    return (
+                      <button
+                        key={p.id}
+                        onClick={() => choose(p, next.time, next.date)}
+                      >
+                        {p.name} · {dayLabel(next.date)} · {next.time} IST
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         <div className={styles.contentGrid}>
           <div className={styles.listColumn} aria-busy={finding}>
             {finding ? (
@@ -1234,6 +1273,7 @@ export default function Home() {
               <div className={styles.emptyState} role="status">
                 <span className={styles.emptyIcon}>⌖</span>
                 <h3>No spaces match this search</h3>
+                <Link href="/demo">Try the demo catalogue ↗</Link>
                 <p>
                   {spaces.length
                     ? 'No listing fits all selected vehicle and time requirements. Clear the filters or try another date.'
@@ -1625,6 +1665,22 @@ export default function Home() {
 
       {user && (
         <section className={styles.section} id="reservations">
+          {token && user.role !== 'ADMIN' && (
+            <HandoverDesk
+              key={user.id}
+              token={token}
+              host={user.role === 'HOST'}
+              account={user.id}
+              find={(place) => {
+                setCity(place);
+                setSpaceType('');
+                setCriteria(allTimes);
+                resetBooking();
+                void runSearch(place, '');
+                window.location.hash = 'find';
+              }}
+            />
+          )}
           <div className={styles.sectionHeading}>
             <div>
               <p className={styles.eyebrow}>Your bookings</p>
