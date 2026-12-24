@@ -4,6 +4,14 @@
 
 [Interactive demo](https://parkmate-web-br.vercel.app/#demo) · [Application source](https://github.com/bhaveshranjan/ParkMate/tree/c65878c55edba533bacc257b488d8945849e7369) · [Verified CI run](https://github.com/bhaveshranjan/ParkMate/actions/runs/51002444356) · [Daily model records](session-summary.csv)
 
+## 24 December · Interactive catalogue and gate checks
+
+[Explore 12 demo spaces](https://parkmate-web-br.vercel.app/demo) · [Application commit](https://github.com/bhaveshranjan/ParkMate/commit/f6487b6698fe9c6898d22a808d25f4e12884cc06) · [Passing checks](https://github.com/bhaveshranjan/ParkMate/actions/runs/51516243368)
+
+Switch between the driver and owner in one tab. Choose a 20-minute stay, simulate a blocked bay and compare prices for other spaces at the same time. The catalogue is fictional. It does not add inventory, ratings or reservations to the server.
+
+For the signed-in path, [the visit scenarios](../../scripts/visit-scenarios.mjs) exercise a one-off closure, a conflicting hold, delegated entry and exit, permission revocation and delay alerts using isolated test accounts. The release passed 30 API unit tests, five integration tests and 17 frontend tests. [Reproduction steps and limits](owner-driver.md) include the two-hour exit grace period and the distinction between a practice relocation and a real support request.
+
 ## Follow-up release · 23 December
 
 The [owner and driver walkthrough](owner-driver.md) documents the next development cycle, including a reproduced timing defect and new end-to-end checks. Earlier figures below describe the 22 December release.
@@ -78,4 +86,4 @@ The flexible-start release changed the frontend only. Its 26 staged source files
 
 ## Limits and next validation
 
-One published listing was present at verification time. The demo offers three fixed scenarios. No live bank transfer or real-world parking fulfilment is claimed. The latest release check used simulated provider calls, not a new hosted card payment. A [short driver and host study](validation.md) is designed but has no independent results yet.
+One published listing was present at verification time. The original homepage example offers three fixed scenarios. The 24 December catalogue expands the browser-only walkthrough to 12 spaces. No live bank transfer or real-world parking fulfilment is claimed. The latest release check used simulated provider calls, not a new hosted card payment. A [short driver and host study](validation.md) is designed but has no independent results yet.
